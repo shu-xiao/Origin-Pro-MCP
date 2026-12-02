@@ -86,6 +86,33 @@ def _try_existing(lockfile_path: str,
     return None
 
 
+def _daemon_python() -> str:
+    """Interpreter used to run the daemon.
+
+    On Windows, prefer ``pythonw.exe`` next to ``sys.executable``. A console
+    ``python.exe`` started with DETACHED_PROCESS has no console, but a venv's
+    ``Scripts\\python.exe`` is only a redirector: it starts the base
+    ``python.exe`` as a child, and that child, finding no console to inherit,
+    allocates a NEW visible one -- the "python window" that stays open for the
+    daemon's lifetime. ``pythonw.exe`` is a GUI-subsystem binary (its venv
+    redirector launches the base ``pythonw.exe``), so no console is ever
+    created. The daemon writes nothing to stdout/stderr, so losing them is
+    harmless. Falls back to ``sys.executable`` when no ``pythonw.exe`` sits
+    beside it, off Windows, or with ``ORIGIN_PRO_MCP_DAEMON_PYTHONW=0``.
+    """
+    exe = sys.executable
+    if sys.platform != "win32":
+        return exe
+    if os.environ.get("ORIGIN_PRO_MCP_DAEMON_PYTHONW", "").strip().lower() in (
+            "0", "off", "false", "no"):
+        return exe
+    folder, name = os.path.split(exe)
+    if name.lower() == "pythonw.exe":
+        return exe
+    candidate = os.path.join(folder, "pythonw.exe")
+    return candidate if os.path.isfile(candidate) else exe
+
+
 def _spawn_daemon(lockfile_path: str,
                   env_extra: Optional[dict] = None) -> None:
     """Spawn a fully detached daemon process (`python -m ...daemon`).
@@ -135,7 +162,7 @@ def _spawn_daemon(lockfile_path: str,
         kwargs["start_new_session"] = True
 
     subprocess.Popen(
-        [sys.executable, "-m", "origin_pro_mcp.daemon"], **kwargs
+        [_daemon_python(), "-m", "origin_pro_mcp.daemon"], **kwargs
     )
 
 
@@ -213,7 +240,7 @@ def _wmi_create(com_client, env: dict, cwd: str) -> bool:
     startup.CreateFlags = 0x00000008
     startup.EnvironmentVariables = [f"{k}={v}" for k, v in env.items()
                                     if "=" not in k and k]
-    cmd = f'"{sys.executable}" -m origin_pro_mcp.daemon'
+    cmd = f'"{_daemon_python()}" -m origin_pro_mcp.daemon'
     proc = wmi.Get("Win32_Process")
     method = proc.Methods_("Create")
     params = method.InParameters.SpawnInstance_()

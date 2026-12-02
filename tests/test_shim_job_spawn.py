@@ -200,7 +200,7 @@ def test_spawn_outside_job_builds_wmi_call(fake_com):
     assert "root\\cimv2" in fake_com["moniker"]
     params = wmi.process.executed
     assert params.CommandLine.endswith('-m origin_pro_mcp.daemon')
-    assert params.CommandLine.startswith(f'"{sys.executable}"')
+    assert params.CommandLine.startswith(f'"{shim._daemon_python()}"')
     assert params.CurrentDirectory == r"C:\Temp"
     startup = params.ProcessStartupInformation
     # WMI rejects CREATE_NO_WINDOW (ReturnValue 21); only DETACHED_PROCESS.
@@ -230,3 +230,37 @@ def test_spawn_outside_job_exception_is_failure(fake_com, monkeypatch):
 def test_spawn_outside_job_without_pywin32(monkeypatch):
     monkeypatch.setitem(sys.modules, "pythoncom", None)
     assert shim._spawn_outside_job({"A": "1"}, r"C:\Temp") is False
+
+
+# --- _daemon_python: prefer pythonw.exe on Windows (no console window) ---
+
+def _fake_win_exe(tmp_path, monkeypatch, name="python.exe", with_pythonw=True):
+    exe = tmp_path / name
+    exe.write_text("")
+    if with_pythonw:
+        (tmp_path / "pythonw.exe").write_text("")
+    monkeypatch.setattr(shim.sys, "platform", "win32")
+    monkeypatch.setattr(shim.sys, "executable", str(exe))
+    monkeypatch.delenv("ORIGIN_PRO_MCP_DAEMON_PYTHONW", raising=False)
+    return exe
+
+
+def test_daemon_python_prefers_pythonw_on_windows(tmp_path, monkeypatch):
+    _fake_win_exe(tmp_path, monkeypatch)
+    assert shim._daemon_python() == str(tmp_path / "pythonw.exe")
+
+
+def test_daemon_python_falls_back_without_pythonw(tmp_path, monkeypatch):
+    exe = _fake_win_exe(tmp_path, monkeypatch, with_pythonw=False)
+    assert shim._daemon_python() == str(exe)
+
+
+def test_daemon_python_opt_out(tmp_path, monkeypatch):
+    exe = _fake_win_exe(tmp_path, monkeypatch)
+    monkeypatch.setenv("ORIGIN_PRO_MCP_DAEMON_PYTHONW", "0")
+    assert shim._daemon_python() == str(exe)
+
+
+def test_daemon_python_unchanged_off_windows(monkeypatch):
+    monkeypatch.setattr(shim.sys, "platform", "linux")
+    assert shim._daemon_python() == sys.executable
