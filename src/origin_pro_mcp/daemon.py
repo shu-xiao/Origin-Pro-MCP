@@ -34,6 +34,7 @@ from .origin_connection import (
     clear_session_origin, get_origin, get_remembered_project_path,
     mark_session_attached,
     set_session_collision_reader, set_session_context_writer, set_session_origin,
+    set_session_release_hook,
 )
 from .transport import MAX_FRAME, Connection, FrameError, TcpServer
 
@@ -259,6 +260,7 @@ class Session:
             # hijack the user's open Origin). _relaunch also keeps self.instance
             # and self.pid on the Origin the session now owns.
             set_session_origin(self.instance, self._relaunch, self.session_id)
+            set_session_release_hook(self._release_instance)
             mark_session_attached(self.attached)
             self.pid = self._resolve_pid(self.instance)
             self._ready.set()
@@ -298,6 +300,15 @@ class Session:
             return int(pid) if pid is not None else None
         except Exception:
             return None
+
+    def _release_instance(self) -> None:
+        """Forget this session's Origin after an intentional close (called via
+        ``release_session_origin`` from ``close_origin``), so the worker holds
+        no COM reference that would keep Origin 2018 from exiting, and no
+        stale PID a watchdog could later act on. ``_relaunch`` restores both."""
+        self.instance = None
+        self.pid = None
+        self._stop_dialog_watchdog()
 
     def _relaunch(self):
         """Factory for every launch after the first (runs on this worker thread

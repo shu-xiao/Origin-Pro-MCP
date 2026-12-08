@@ -1,3 +1,4 @@
+import gc
 import threading
 import time
 
@@ -64,7 +65,8 @@ def set_session_origin(origin, factory=None, session_id=None) -> None:
 
 def clear_session_origin() -> None:
     """Drop the current thread's proxy and factory (full session teardown)."""
-    for attr in ("origin", "factory", "project_path", "session_id", "attached"):
+    for attr in ("origin", "factory", "project_path", "session_id", "attached",
+                 "release_hook"):
         if hasattr(_state, attr):
             delattr(_state, attr)
 
@@ -99,6 +101,31 @@ def drop_session_origin() -> None:
         if hasattr(_state, attr):
             delattr(_state, attr)
     _notify_session_context(None)
+
+
+def set_session_release_hook(fn) -> None:
+    """Register (per thread) a callable that drops every OTHER reference this
+    worker keeps to its Origin proxy (the daemon's ``Session.instance``).
+    :func:`release_session_origin` calls it."""
+    _state.release_hook = fn
+
+
+def release_session_origin() -> None:
+    """Drop ALL of this thread's references to its Origin proxy, then collect.
+
+    Origin 2018 ignores ``Exit`` on a ``-Embedding`` (automation) instance while
+    a client still holds a COM reference, and keeps telling the user it is
+    "controlled by another program". Releasing the last reference lets the
+    automation server shut itself down (or at least become closable). The
+    factory is kept, as in :func:`drop_session_origin`."""
+    drop_session_origin()
+    hook = getattr(_state, "release_hook", None)
+    if callable(hook):
+        try:
+            hook()
+        except Exception:  # noqa: BLE001, S110 - best-effort teardown
+            pass
+    gc.collect()
 
 
 # --------------------------------------------------------------------------- #

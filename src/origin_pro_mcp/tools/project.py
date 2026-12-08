@@ -16,6 +16,7 @@ from ..origin_connection import (
     get_remembered_project_path,
     graph_names,
     peek_session_origin,
+    release_session_origin,
     remember_project_path,
     require_graph,
     session_origin_is_shared,
@@ -306,26 +307,45 @@ def close_origin(save: bool = False, confirm: bool = False) -> str:
     # an attached/shared Origin is never force-killed.
     pid = None if session_origin_is_shared() else _session_origin_pid()
     _close_instance(o)
-    # Exit returns before the process is gone, and on Origin 2018 an Exit sent
-    # to a -Embedding instance does not always take — so confirm by PID (or, if
-    # the PID is unknown, by the COM proxy dying).
-    closed = _wait_closed(o, pid, timeout=10.0)
-    forced = False
-    if not closed and pid is not None:
+    if pid is None:
+        # Without a PID the only proof of exit is the COM proxy dying, so the
+        # proxy must be kept until then.
+        closed = _wait_closed(o, pid, timeout=10.0)
+        _forget_session_origin_pid()
+        drop_session_origin()
+        if not closed:
+            return (f"Exit sent to this session's Origin ({outcome}), but it has "
+                    "not exited yet — a dialog may be open in that window.")
+        return f"Closed this session's Origin ({outcome})."
+    # Origin 2018 ignores Exit on a -Embedding instance while this client still
+    # holds a COM reference, and tells the user it is "controlled by another
+    # program". So release every reference first, then confirm by PID; next
+    # ask its main window to close (WM_CLOSE, as the close button does — the
+    # project is already clean or saved, so no prompt); force-kill only last.
+    del o
+    release_session_origin()
+    how = None
+    if _wait_closed(None, pid, timeout=6.0):
+        how = "exit"
+    elif _post_wm_close(pid) and _wait_closed(None, pid, timeout=6.0):
+        how = "window"
+    else:
         try:
             _terminate_pid(pid)
-        except Exception:  # noqa: BLE001, S110 - best-effort COM guard
+        except Exception:  # noqa: BLE001, S110 - best-effort process guard
             pass
-        closed = _wait_closed(o, pid, timeout=3.0)
-        forced = closed
+        if _wait_closed(None, pid, timeout=3.0):
+            how = "forced"
     _forget_session_origin_pid()
-    drop_session_origin()
-    if not closed:
+    if how is None:
         return (f"Exit sent to this session's Origin ({outcome}), but it has not "
                 "exited yet — a dialog may be open in that window.")
-    if forced:
-        return (f"Closed this session's Origin ({outcome}); it ignored Exit, so its "
-                f"process (PID {pid}) was terminated.")
+    if how == "forced":
+        return (f"Closed this session's Origin ({outcome}); it ignored Exit and "
+                f"WM_CLOSE, so its process (PID {pid}) was terminated.")
+    if how == "window":
+        return (f"Closed this session's Origin ({outcome}) by closing its "
+                "window after Exit was ignored.")
     return f"Closed this session's Origin ({outcome})."
 
 
@@ -382,6 +402,18 @@ def _pid_alive(pid: int) -> bool:
     from ..winproc import process_running
 
     return process_running(pid)
+
+
+def _post_wm_close(pid: int) -> int:
+    """Ask process ``pid``'s main window(s) to close; returns how many."""
+    if os.name != "nt":
+        return 0
+    from ..winproc import post_close_to_main_windows
+
+    try:
+        return post_close_to_main_windows(pid)
+    except Exception:  # noqa: BLE001 - best-effort Win32 guard
+        return 0
 
 
 def _wait_closed(o, pid, timeout: float) -> bool:

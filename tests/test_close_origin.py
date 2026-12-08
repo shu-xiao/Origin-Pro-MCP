@@ -87,6 +87,7 @@ def _isolate(monkeypatch):
     monkeypatch.setattr(project, "_terminate_pid", no_terminate)
     monkeypatch.setattr(project, "_pid_alive",
                         lambda pid: (_ for _ in ()).throw(AssertionError("pid probe")))
+    monkeypatch.setattr(project, "_post_wm_close", lambda pid: 0)
     yield
     oc.clear_session_origin()
 
@@ -513,3 +514,87 @@ def test_second_attach_request_falls_back_to_isolated_and_is_not_attached():
         assert pool.acquire("B", attach=True).attached is False
     finally:
         pool.stop_all()
+
+
+# --- Origin 2018: release COM refs, then WM_CLOSE, before any force-kill ------ #
+
+
+def test_releasing_refs_lets_ignored_exit_finish_without_kill(monkeypatch):
+    """Origin 2018 -Embedding ignores Exit while a client holds the proxy; once
+    every reference is released it exits on its own — no WM_CLOSE, no kill."""
+    o = ClosableOrigin(exit_works=False)
+    _bind_own(o)
+    monkeypatch.setattr(project, "_session_origin_pid", lambda: 5150)
+    state = {"released": False}
+
+    def hook():
+        state["released"] = True
+    oc.set_session_release_hook(hook)
+    # Alive until the references are released.
+    monkeypatch.setattr(project, "_pid_alive", lambda pid: not state["released"])
+    monkeypatch.setattr(project, "_post_wm_close",
+                        lambda pid: (_ for _ in ()).throw(AssertionError("WM_CLOSE")))
+    out = close_origin()
+    assert state["released"] is True
+    assert out == "Closed this session's Origin (unsaved changes discarded)."
+    assert oc.peek_session_origin() is None
+
+
+def test_wm_close_used_before_force_kill(monkeypatch):
+    o = ClosableOrigin(exit_works=False)
+    _bind_own(o)
+    monkeypatch.setattr(project, "_session_origin_pid", lambda: 5151)
+    state = {"alive": True}
+    monkeypatch.setattr(project, "_pid_alive", lambda pid: state["alive"])
+    asked = []
+
+    def post(pid):
+        asked.append(pid)
+        state["alive"] = False
+        return 1
+    monkeypatch.setattr(project, "_post_wm_close", post)
+    out = close_origin()
+    assert asked == [5151]
+    assert "closing its window" in out and "terminated" not in out
+
+
+def test_no_window_to_close_falls_back_to_kill(monkeypatch):
+    o = ClosableOrigin(exit_works=False)
+    _bind_own(o)
+    monkeypatch.setattr(project, "_session_origin_pid", lambda: 5152)
+    state = {"alive": True}
+    monkeypatch.setattr(project, "_pid_alive", lambda pid: state["alive"])
+    killed = []
+
+    def terminate(pid):
+        killed.append(pid)
+        state["alive"] = False
+    monkeypatch.setattr(project, "_terminate_pid", terminate)
+    out = close_origin()           # fixture: _post_wm_close -> 0 windows
+    assert killed == [5152]
+    assert "PID 5152" in out and "terminated" in out
+
+
+def test_release_session_origin_drops_proxy_keeps_factory_and_calls_hook():
+    o = ClosableOrigin()
+    factory = lambda: ClosableOrigin()  # noqa: E731
+    _bind_own(o, factory)
+    calls = []
+    oc.set_session_release_hook(lambda: calls.append(1))
+    oc.release_session_origin()
+    assert calls == [1]
+    assert oc.peek_session_origin() is None
+    assert getattr(oc._state, "factory", None) is factory
+
+
+def test_release_hook_failure_is_swallowed():
+    _bind_own(ClosableOrigin())
+    oc.set_session_release_hook(lambda: (_ for _ in ()).throw(RuntimeError("x")))
+    oc.release_session_origin()   # must not raise
+    assert oc.peek_session_origin() is None
+
+
+def test_clear_session_origin_forgets_release_hook():
+    oc.set_session_release_hook(lambda: None)
+    oc.clear_session_origin()
+    assert not hasattr(oc._state, "release_hook")
