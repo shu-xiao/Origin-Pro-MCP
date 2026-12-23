@@ -597,6 +597,9 @@ def test_graph_title_is_text_above_the_plot(fake_origin):
     assert 'title.text$ = "My title";' in done
     assert "title.top = layer.top" in done and "title.left = (layer.left" in done
     assert "-s " not in done and "title.x" not in done
+    # The data workbook is active after plotting: the title went into it.
+    label = fake_origin.executed.index("label -n title T;")
+    assert fake_origin.executed[label - 1] == "win -a Graph1;"
 
 
 def test_curves_from_one_sheet_read_it_once(fake_origin):
@@ -607,3 +610,23 @@ def test_curves_from_one_sheet_read_it_once(fake_origin):
     fake_origin.graphs[0].plot_names *= 5
     assert len(_collect_xy("Graph1")[1]) == 10
     assert len(fake_origin.get_worksheet_calls) == 1
+
+
+def test_refused_reload_does_not_suggest_saving(fake_origin, tmp_path):
+    """Following "call save_project" would write the deletion into the file the
+    caller wants to go back to."""
+    from origin_pro_mcp.origin_connection import remember_project_path
+    from origin_pro_mcp.tools.project import load_project
+
+    project, other = tmp_path / "p.opju", tmp_path / "other.opju"
+    project.write_bytes(b"x")
+    other.write_bytes(b"y")
+    fake_origin.load_result = False
+    remember_project_path(str(project), fake_origin)
+    try:
+        with pytest.raises(ValueError, match="Do NOT call save_project"):
+            load_project(str(project))
+        with pytest.raises(ValueError, match="call save_project to keep them"):
+            load_project(str(other))
+    finally:
+        remember_project_path(None)

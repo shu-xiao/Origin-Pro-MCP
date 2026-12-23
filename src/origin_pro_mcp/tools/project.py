@@ -5,6 +5,7 @@ import threading
 import time
 
 from ..app import mcp
+from ..autosave import reloads_open_project
 from ..origin_connection import (
     _close_instance,
     _connection_alive,
@@ -452,9 +453,21 @@ def load_project(file_path: str) -> str:
     # because no tool of this server may overwrite it either.
     if is_writable_path(path):
         _backup_existing(path)
+    reopening = reloads_open_project(o, get_remembered_project_path(), path)
     if not o.Load(path):
         if _project_page_count(o) == 0:  # the failed load dropped the old project
             remember_project_path(None)
+        if reopening:
+            msg = (
+                f"Origin did not reopen {path}. It is the project that is open "
+                "now, and Origin 2018 refuses to reload it over unsaved "
+                "changes. To go back to the saved file, drop them with "
+                "run_labtalk('doc -s;', confirm=True) and load again. Do NOT "
+                "call save_project for this: it would write the current state, "
+                "including anything just deleted, into that file. Without "
+                "unsaved changes, the file may be damaged."
+            )
+            raise ValueError(msg)
         msg = (
             f"Origin could not open the project file: {path}. If the current "
             "project has unsaved changes, Origin 2018 refuses to replace it: "

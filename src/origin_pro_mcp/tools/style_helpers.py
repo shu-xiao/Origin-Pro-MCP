@@ -510,12 +510,15 @@ def _read_page_layout(graph_name: str):
     return vals
 
 
-def set_graph_title(title: str) -> None:
-    """Write ``title`` centred just above the active layer.
+def set_graph_title(graph_name: str, title: str) -> None:
+    """Write ``title`` centred just above the active layer of ``graph_name``.
 
     ``label -n title -s "..."`` made the option part of the text, and
     ``title.x``/``title.y`` are axis values, so the title often landed off the
     page. The text is set like an axis label, and the place in page units."""
+    # After create_graph the data workbook is still active; without this the
+    # title would be written into it.
+    activate_window(graph_name, "graph_name")
     # The placeholder (re)creates the object, so a second title replaces the first.
     if not (execute_labtalk("label -n title T;")
             and execute_labtalk(f"title.text$ = {labtalk_label(title, 'title')};")):

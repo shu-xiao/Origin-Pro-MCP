@@ -157,7 +157,7 @@ def create_graph(
 
     def _set_title():
         if title:
-            set_graph_title(title)
+            set_graph_title(name, title)
 
     # --- XYZ plots: contour (2D) and 3d_scatter (OpenGL), via plotxyz ---
     if safe_plot_type in _XYZ_TYPES:
@@ -600,7 +600,7 @@ def _set_axis_labels_impl(
             msg = f"Could not set the y-axis label on {safe_graph_name}."
             raise ValueError(msg)
     if title:
-        set_graph_title(title)
+        set_graph_title(safe_graph_name, title)
     return f"Updated labels for {safe_graph_name}"
 
 

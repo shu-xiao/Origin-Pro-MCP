@@ -51,6 +51,7 @@ YR.fsize=35;                            // title size
 
 ## New, loaded, and changed graphs
 
+- **After `create_graph` the data workbook can still be the active window** (2018). Run `win -a <graph>` before a `label` or `layer.*` command, or it goes to the workbook.
 - **New page**: the FIRST 1-3 raw `set`/`layer.*` commands after `create_graph`/`add_plot_to_graph`/`plotxy` can do nothing, even when they return true. The typed tools wait for the page; with raw LabTalk, issue a throwaway `doc -uw;` and send the command again, or pass `window=<graph>` and expect one retry.
 - **Graph loaded from a `.opju`**: it can report zero plots, and styling then does nothing. The typed tools activate the page, re-acquire the layer, and raise if plots are still missing; then recreate the graph (`create_graph`) instead of editing it.
 - **`plotxy` into an existing layer changes the axis ranges** (Origin 2018), and still reports success. Use `rescale:=0`, or save and restore:
