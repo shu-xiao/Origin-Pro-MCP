@@ -89,12 +89,11 @@ def test_right_axis_title_raises_without_second_layer(live_origin):
         axis(g, "labels", axis="right", label="Should Not Apply")
 
 
-def test_add_second_y_axis_legend_borderless_and_placed(live_origin):
+def test_add_second_y_axis_legend_borderless_and_placed(live_origin, tmp_path):
     """Item 30: after add_second_y_axis the legend is rebuilt borderless
     (legend.background reads back 0) and the return message reports where it
     was placed; the graph still exports."""
     import os
-    import tempfile
 
     from origin_pro_mcp.origin_connection import execute_labtalk, get_lt_var
     from origin_pro_mcp.tools.graph import export_graph
@@ -106,10 +105,6 @@ def test_add_second_y_axis_legend_borderless_and_placed(live_origin):
     execute_labtalk(f"win -a {g};")
     assert int(get_lt_var("legend.background")) == 0
 
-    d = r"C:\Users\swym4\probe_out\roundb_tests"
-    os.makedirs(d, exist_ok=True)
-    fd, path = tempfile.mkstemp(suffix=".png", dir=d)
-    os.close(fd)
-    os.remove(path)
+    path = str(tmp_path / "dual_y.png")
     export_graph(g, path)
     assert os.path.exists(path) and os.path.getsize(path) > 500

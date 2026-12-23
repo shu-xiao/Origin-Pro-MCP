@@ -9,8 +9,6 @@ Safety: an isolated ``DispatchEx("Origin.Application")`` per test; never
 ``Origin.ApplicationSI``; ``origin.Exit()`` in teardown.
 """
 import json
-import os
-import tempfile
 
 import pytest
 
@@ -49,15 +47,6 @@ def live_origin():
         clear_session_origin()
 
 
-def _win_png():
-    d = r"C:\Users\swym4\probe_out\roundb_tests"
-    os.makedirs(d, exist_ok=True)
-    fd, path = tempfile.mkstemp(suffix=".png", dir=d)
-    os.close(fd)
-    os.remove(path)
-    return path
-
-
 def _red_pixels(path, tr=170, tgb=90):
     from PIL import Image
 
@@ -73,7 +62,7 @@ def _red_pixels(path, tr=170, tgb=90):
     return n
 
 
-def test_template_round_trip_reproduces_style(live_origin):
+def test_template_round_trip_reproduces_style(live_origin, tmp_path):
     from origin_pro_mcp.tools.graph import create_graph, export_graph
     from origin_pro_mcp.tools.project import save_graph_template
     from origin_pro_mcp.tools.style import set_plot_style
@@ -87,7 +76,7 @@ def test_template_round_trip_reproduces_style(live_origin):
     g1 = json.loads(create_graph("TPL1", b, sh, 1, 2, plot_type="line"))["name"]
     set_plot_style(g1, plot_index=1, line_width=8, color="red")
 
-    tmpl = os.path.join(r"C:\Users\swym4\probe_out\roundb_tests", "tpl_roundtrip.otpu")
+    tmpl = str(tmp_path / "tpl_roundtrip.otpu")
     save_graph_template(g1, tmpl)
 
     # New data, built FROM the template — should come out thick+red.
@@ -102,7 +91,7 @@ def test_template_round_trip_reproduces_style(live_origin):
     # Control: same data, NO template (Origin default = thin black line).
     g3 = json.loads(create_graph("TPL3", b2, sh2, 1, 2, plot_type="line"))["name"]
 
-    p2, p3 = _win_png(), _win_png()
+    p2, p3 = str(tmp_path / "g2.png"), str(tmp_path / "g3.png")
     export_graph(g2, p2)
     export_graph(g3, p3)
     red2 = _red_pixels(p2)
