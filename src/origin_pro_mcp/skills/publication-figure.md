@@ -28,7 +28,7 @@ If unspecified, use a manuscript default: line+symbol for ordered data, scatter 
 - Units in axis labels: `Temperature (K)`, `Current density (mA cm^-2)`. Labels support only the `\b \i \u \+ \- \g \f` escapes; for ×, Å, μ, ° type the character itself.
 - Colors: the muted pastel palette (`apply_publication_style` default): steel blue, muted rose, muted teal, soft amber, soft purple, gray cyan. Avoid pure primary colors, and red + green as the only two series colors. Use distinct symbols when color alone may not survive grayscale printing.
 - Print sizes (`apply_publication_style` defaults): 3.0 pt data lines, size-14 symbols, 2.5 pt error-bar lines with caps matched to the symbol size.
-- **Axis range is tight to the data on a linear graph**: no padding before the first or after the last point. If the data starts at 0, the axis starts at 0. Do not crop important outliers.
+- **Axis range is tight to the data**: lines touch the frame, and if the data starts at 0, the axis starts at 0. With symbols or error bars, leave a margin of 4% at each end and include the error bars, so nothing is cut off. Do not crop important outliers.
 - **4–6 major ticks per axis**, sparse minor ticks. `apply_publication_style` enforces both axis rules; keep to them when you set ranges by hand.
 - **The legend must never overlap the data.** `apply_publication_style`, `set_legend`, and the fit-curve path place it in the emptiest corner; `legend_position` is only a preference. If every corner covers data, the legend moves outside the frame on the right and the plot shrinks (reported as `outside-right`); nothing more is needed.
 - Legends: borderless, bold entries (the style tools do this), and only when direct labels do not fit or the series count requires one.

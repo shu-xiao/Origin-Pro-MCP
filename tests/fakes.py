@@ -159,6 +159,21 @@ class FakeMatrix:
         self.Name = name
 
 
+class FakeDispatch:
+    """The raw COM object: sets LTStr, a property with an argument."""
+
+    def __init__(self, origin):
+        self._origin = origin
+
+    def GetIDsOfNames(self, name):
+        assert name == "LTStr"
+        return 1
+
+    def Invoke(self, dispid, lcid, flags, want_result, name, value):
+        assert (dispid, lcid, flags, want_result) == (1, 0, 4, 0)
+        self._origin.lt_strs[name] = value
+
+
 class FakeOrigin:
     """Mimics the Origin COM surface the tools rely on."""
 
@@ -176,6 +191,9 @@ class FakeOrigin:
         self.matrices = []
         self.matrix_data = {}
         self.lt_vars = {}
+        self.lt_strs = {}
+        self.legend_text = ""  # as `legend.text$` reads it
+        self._oleobj_ = FakeDispatch(self)
         # When True, FindGraphLayer returns None so acquisition must use the
         # GraphPages fallback route (exercises _find_layer_com's second path).
         self.find_graph_layer_returns_none = False
@@ -195,6 +213,7 @@ class FakeOrigin:
     def Execute(self, script):
         self.executed.append(script)
         self._maybe_activate(script)
+        self._maybe_legend(script)
         for prefix, result in self.execute_results.items():
             if script.startswith(prefix):
                 return result
@@ -210,6 +229,22 @@ class FakeOrigin:
         for g in self.graphs:
             if g.Name == name:
                 g.activated = True
+
+    def _maybe_legend(self, script):
+        # Live-checked on Origin 2018: `legend -r` writes `\\l(n) %(n)` lines;
+        # error-bar plots count in n but get no line.
+        if "legend -r" in script and self.graphs:
+            types = {f"{b.Name}_{c.Name}": c.Type for b in self.books
+                     for s in b.sheets for c in s.columns}
+            self.legend_text = "\r\n".join(
+                f"\\l({n}) %({n})" for n, name in enumerate(self.graphs[0].plot_names, 1)
+                if types.get(name) != 2)
+        m = re.fullmatch(r"legend\.text\$ = (\w+\$);", script)
+        if m:
+            self.legend_text = self.lt_strs.get(m.group(1), "")
+        m = re.fullmatch(r"(\w+\$) = legend\.text\$;", script)
+        if m:
+            self.lt_strs[m.group(1)] = self.legend_text
 
     def FindWorksheet(self, target):
         for book in self.books:
@@ -281,7 +316,7 @@ class FakeOrigin:
         return self.lt_vars.get(name, 0.0)
 
     def LTStr(self, name):
-        return ""
+        return self.lt_strs.get(name, "")
 
 
 class ThreadGuardedFake:

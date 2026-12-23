@@ -352,6 +352,21 @@ def get_lt_var(name: str) -> float:
 def get_lt_str(name: str) -> str:
     return get_origin().LTStr(name)
 
+
+def set_lt_str(name: str, value: str) -> bool:
+    """Set a LabTalk string variable over COM, creating it if needed, and say
+    whether it reads back the same. Unlike an assignment in a script the value
+    may hold line breaks, and Origin does not replace ``%(1)`` in it. LTStr is a
+    property with an argument, which late-bound COM can only set this way."""
+    origin = get_origin()
+    try:
+        com = origin._oleobj_
+        property_put = 4  # DISPATCH_PROPERTYPUT
+        com.Invoke(com.GetIDsOfNames("LTStr"), 0, property_put, 0, name, value)
+        return origin.LTStr(name) == value
+    except Exception:
+        return False
+
 # ASCII record separator — cannot appear in an Origin window/sheet name, so it
 # is a safe delimiter for the LabTalk-built name list.
 _ENUM_DELIM = "\x1e"

@@ -11,12 +11,17 @@ from ..labtalk_safe import (
 )
 from .style_helpers import (
     _collect_xy,
-    find_plot_column,
+    _plot_has_symbols,
+    edge_margin,
+    error_bar_ends,
     get_plot_info,
     graph_layer_execute,
+    pad_range,
     place_legend_avoiding_data,
     read_layer_value,
+    read_legend_texts,
     read_sources_once,
+    rebuild_legend,
     require_data_plots,
     set_legend_entries,
     settle_new_plots,
@@ -75,18 +80,6 @@ def _rgb(color: tuple) -> str:
     return f"color({color[0]},{color[1]},{color[2]})"
 
 
-def _plot_has_symbols(plot_name: str) -> bool:
-    """True when a plot renders symbols (scatter, line+symbol, area).
-
-    Read via `get -k`: symbol plots report >= 1, column/bar/line report 0.
-    Symbol commands (-k/-z) must never reach bar-type plots — they
-    corrupt the bars' pattern (observed on Origin 2020).
-    """
-    if not execute_labtalk(f"__mcpk = 0; get {plot_name} -k __mcpk;"):
-        return False
-    return get_lt_var("__mcpk") >= 1
-
-
 def _nice_increment(low: float, high: float):
     """A round tick increment giving ~4 major intervals (4-6 ticks), or None.
 
@@ -124,17 +117,21 @@ def _tight_axis_cmds(
     """LabTalk commands that tighten each axis to the data (best-effort).
 
     For each axis the effective [lo, hi] is the explicit min/max when given,
-    else the data extent read via ``_collect_xy``. ``from``/``to`` are set
-    TIGHT (no padding, so the curve touches the axes; if the data starts at 0
-    the axis starts at 0) plus a capped tick increment. Never raises: when the
+    else the data extent read via ``_collect_xy``, error bars included. Lines
+    are set TIGHT (the curve touches the axes; if the data starts at 0 the axis
+    starts at 0). With symbols or error bars a small margin is added, because
+    the frame would cut the first and last point in half. Plus a capped tick
+    increment. Never raises: when the
     data can't be read (or an axis has no usable points) that axis is left on
     Origin's auto range. A log axis uses the positive data only and keeps
     Origin's own tick spacing (an increment there counts decades).
     """
     try:
         xs, ys = _collect_xy(graph_name)
+        ys = ys + error_bar_ends(graph_name)
+        margin = edge_margin(graph_name)
     except Exception:
-        xs, ys = [], []
+        xs, ys, margin = [], [], 0.0
     x_vals = [x for x in xs if x is not None]
 
     cmds: list[str] = []
@@ -155,6 +152,9 @@ def _tight_axis_cmds(
             continue
         if lo == hi:
             continue  # a single value has no range
+        padded = pad_range(lo, hi, margin, is_log)
+        lo = lo if lo_opt is not None else padded[0]
+        hi = hi if hi_opt is not None else padded[1]
         cmds.append(f"layer.{prefix}.from = {lo}; layer.{prefix}.to = {hi};")
         inc = None if is_log else _nice_increment(lo, hi)
         if inc is not None:
@@ -441,6 +441,7 @@ def ungroup_plots(graph_name: str, plot_type: str = "line") -> str:
     # fails on .opju-loaded graphs). `plotxy iy:=<dataset>` reuses the sheet's X
     # designation, preserving the original X.
     removed = len(infos)
+    legend_texts = read_legend_texts(safe_graph)
     for p in infos:
         graph_layer_execute(safe_graph, f"layer -e {p['name']};")
     rebuilt = 0
@@ -455,6 +456,8 @@ def ungroup_plots(graph_name: str, plot_type: str = "line") -> str:
             failed_names.append(name)
     if rebuilt:
         settle_new_plots(safe_graph, expected_min_plots=rebuilt)
+        if legend_texts:
+            rebuild_legend(safe_graph, legend_texts)
 
     # Ungroup removes EVERY plot before re-plotting, so a rebuild failure leaves
     # the graph with fewer curves than it started with — that is never a
@@ -553,9 +556,8 @@ def apply_publication_style(
     if not graph_layer_execute(safe_graph_name, 'layer.x.label.bold = 1; layer.y.label.bold = 1;'):
         cosmetic_notes.append("tick-label bold")
 
-    # 3. Axis range — TIGHT to the data by default (no empty gap before the
-    # first or after the last point; if the data starts at 0 the axis starts
-    # at 0) + readable tick spacing (~4 major intervals). Explicit min/max
+    # 3. Axis range — tight to the data by default, with a small margin when
+    # there are symbols or error bars + readable tick spacing (~4 major intervals). Explicit min/max
     # override the data extent. Best-effort: unreadable data leaves the axis
     # on Origin's auto range.
     for axis, low, high in (("x", x_min, x_max), ("y", y_min, y_max)):
@@ -635,26 +637,16 @@ def apply_publication_style(
     time.sleep(0.3)
 
     # 8. Legend — reconstruct, then customize: bold entries, no border
-    execute_labtalk(f"win -a {safe_graph_name}; legend -r;")
-    time.sleep(0.3)
-
     if legend_entries:
         entry_list = [f"\\b({e.strip()})" for e in legend_entries.split(",")]
         set_legend_entries(safe_graph_name, entry_list)
         time.sleep(0.3)
     else:
-        # Bold the auto legend (from column long names) for consistency
-        renamed = False
-        for info in plot_infos:
-            if info["is_error"]:
-                continue
-            col = find_plot_column(info["name"])
-            if col is not None and col.LongName and not col.LongName.startswith("\\b("):
-                col.LongName = f"\\b({col.LongName})"
-                renamed = True
-        if renamed:
-            execute_labtalk(f"win -a {safe_graph_name}; legend -r;")
-            time.sleep(0.3)
+        # Texts set earlier stay; the others are the Long Names, in bold.
+        if not rebuild_legend(
+                safe_graph_name, read_legend_texts(safe_graph_name), bold=True):
+            cosmetic_notes.append("bold legend")
+        time.sleep(0.3)
 
     execute_labtalk('legend.fsize = 20; legend.font$ = "Arial"; legend.background = 0;')
     placement = place_legend_avoiding_data(safe_graph_name, safe_legend_position)
@@ -869,13 +861,11 @@ def set_legend(
             raise ValueError(msg)
         return f"Legend hidden for {safe_graph_name}"
 
-    execute_labtalk("legend -r;")
-
     if entries:
-        import time
-        time.sleep(0.3)
         entry_list = [f"\\b({e.strip()})" for e in entries.split(",")]
         set_legend_entries(safe_graph_name, entry_list)
+    else:
+        rebuild_legend(safe_graph_name, read_legend_texts(safe_graph_name))
 
     execute_labtalk("legend.background = 0;")
     placement = place_legend_avoiding_data(safe_graph_name, safe_position)

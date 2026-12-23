@@ -1,11 +1,16 @@
 import math
+import re
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from ..labtalk_safe import labtalk_choice, labtalk_label, labtalk_name
+from ..labtalk_safe import (
+    labtalk_choice, labtalk_label, labtalk_name, labtalk_string, literal_percent,
+    validate_text_escapes,
+)
 from ..origin_connection import (
-    activate_window, execute_labtalk, get_lt_var, get_origin, graph_names,
-    sheet_names,
+    activate_window, execute_labtalk, get_lt_str, get_lt_var, get_origin, graph_names,
+    set_lt_str, sheet_names,
 )
 
 # COM Column.Type designation codes (Origin 2020 type library)
@@ -352,19 +357,117 @@ def verify_layer_value(graph_name: str, prop: str, expected: float, label: str) 
         raise ValueError(msg)
 
 
-@read_sources_once()
-def set_legend_entries(graph_name: str, entries: list) -> None:
-    """Set legend texts by writing column Long Names of the data plots.
+# A legend line: \\l(n) draws the symbol of plot n, or of plot n in layer m as
+# \\l(m.n). Error-bar plots have a number too, but no line.
+_LEGEND_LINE_RE = re.compile(r"\s*\\l\((\d+(?:\.\d+)?)\)\s*(.*)", re.IGNORECASE)
 
-    Error-bar plots are skipped so entries line up with data series.
-    """
+
+def _legend_lines(graph_name: str) -> list:
+    """[(plot number as text, text)] of the legend, [] if it can't be read.
+    Leaves the first layer active: ``legend`` is the active layer's legend."""
+    if not execute_labtalk(f"win -a {graph_name}; page.active = 1;"):
+        return []
+    set_lt_str("_opm_lg$", "")
+    if not execute_labtalk("_opm_lg$ = legend.text$;"):
+        return []
+    lines = (get_lt_str("_opm_lg$") or "").splitlines()
+    return [m.groups() for m in map(_LEGEND_LINE_RE.fullmatch, lines) if m]
+
+
+def _legend_plot_name(names: list, number: str):
+    """Name of the first-layer plot a legend line stands for, or None."""
+    layer, _, index = number.rpartition(".")
+    if layer not in ("", "1") or not 1 <= int(index) <= len(names):
+        return None
+    return names[int(index) - 1]
+
+
+# Key prefix, before the plot number, for a legend line of a plot in another
+# layer. No plot name starts with it.
+_OTHER_LAYER = "@"
+
+
+def read_legend_texts(graph_name: str) -> dict:
+    """{plot name: legend text} for the texts that are not Origin's default,
+    and {"@m.n": text} for each line that stands for a plot in another layer.
+
+    Origin drops them when a plot is added or removed. Read them before that,
+    then hand them to ``rebuild_legend``."""
+    names = get_plot_names(graph_name)
+    kept = {}
+    for number, text in _legend_lines(graph_name):
+        name = _legend_plot_name(names, number)
+        if name is None:
+            kept[_OTHER_LAYER + number] = text  # `legend -r` leaves it out
+        elif text != f"%({number})":
+            # "%(#" stands for the plot's own number, which can change.
+            kept[name] = text.replace(f"%({number}", "%(#")
+    return kept
+
+
+@read_sources_once()
+def rebuild_legend(
+    graph_name: str, kept: dict | None = None, entries: list | None = None,
+    bold: bool = False,
+) -> bool:
+    """Rebuild the legend and write its texts into the legend itself, so that
+    the columns' Long Names stay as they are.
+
+    Each line gets, in this order: its text from ``entries`` (one per data plot,
+    the first layer first), its text from ``kept`` (see ``read_legend_texts``), or
+    the column's Long Name, in bold if ``bold`` or if all kept texts are. The
+    lines ``kept`` holds for other layers follow, so a graph with a right axis
+    has one legend.
+    Returns False when Origin did not take the texts."""
     safe_graph_name = labtalk_name(graph_name, "graph_name")
-    data_plots = [p for p in get_plot_info(safe_graph_name) if not p["is_error"]]
-    for entry, plot in zip(entries, data_plots):
-        col = find_plot_column(plot["name"])
-        if col is not None:
-            col.LongName = entry
-    execute_labtalk(f"win -a {safe_graph_name}; legend -r;")
+    kept, entries = kept or {}, list(entries or [])
+    own = [t for key, t in kept.items() if not key.startswith(_OTHER_LAYER)]
+    bold = bold or bool(own) and all(t.startswith("\\b(") for t in own)
+    # With a right axis its layer may be active, and the rebuild would then
+    # make a second legend there.
+    execute_labtalk(f"win -a {safe_graph_name}; page.active = 1; legend -r;")
+    if not (kept or entries or bold):
+        return True
+    time.sleep(0.3)
+    infos = get_plot_info(safe_graph_name)
+    names = [p["name"] for p in infos]
+    numbers = [number for number, _text in _legend_lines(safe_graph_name)] or [
+        str(n) for n, p in enumerate(infos, 1) if not p["is_error"]]
+    numbers += [key[1:] for key in kept
+                if key.startswith(_OTHER_LAYER) and key[1:] not in numbers]
+    lines = []
+    for number in numbers:
+        name = _legend_plot_name(names, number)
+        if entries:
+            text = literal_percent(entries.pop(0))
+        elif name in kept:
+            text = kept[name].replace("%(#", f"%({number}")
+        elif kept.get(_OTHER_LAYER + number, f"%({number})") != f"%({number})":
+            text = kept[_OTHER_LAYER + number]
+        else:
+            text = f"%({number})"
+            col = find_plot_column(name) if name else None
+            # Older versions wrote the markup into the Long Name itself.
+            if bold and not (col is not None and str(col.LongName).startswith("\\b(")):
+                text = f"\\b({text})"
+        lines.append(f"\\l({number}) {text}")
+    if not lines:
+        return False
+    return (set_lt_str("_opm_lt$", "\r\n".join(lines))
+            and bool(execute_labtalk("legend.text$ = _opm_lt$;")))
+
+
+def set_legend_entries(graph_name: str, entries: list) -> None:
+    """Set the legend texts of the data plots, in plot order. Error-bar plots
+    are skipped so entries line up with data series."""
+    for entry in entries:
+        validate_text_escapes(entry, "legend entry")
+        labtalk_string(entry, "legend entry")
+    kept = read_legend_texts(labtalk_name(graph_name, "graph_name"))
+    if not rebuild_legend(graph_name, kept, entries, bold=True):
+        msg = (f"Origin did not accept the legend entries on {graph_name}. "
+               "The legend shows the columns' Long Names instead.")
+        raise ValueError(msg)
 
 
 def _read_legend_geometry(graph_name: str):
@@ -410,6 +513,15 @@ def _place_legend(graph_name: str, position: str) -> None:
     else:
         cy = values["y_from"] + pad * y_range + values["dy"] / 2
     execute_labtalk(f"legend.x = {cx}; legend.y = {cy};")
+
+
+def keep_legend_in_frame(graph_name: str) -> None:
+    """Place the legend anew if its box now reaches below the X axis, as it does
+    when new lines are added at the bottom. One beside the plot stays."""
+    values = _read_legend_geometry(graph_name)
+    if (values is not None and values["x_from"] <= values["cx"] <= values["x_to"]
+            and values["cy"] - values["dy"] / 2 < values["y_from"]):
+        place_legend_avoiding_data(graph_name)
 
 
 def position_legend(graph_name: str, position: str) -> None:
@@ -474,6 +586,82 @@ def _collect_xy(graph_name: str):
     return xs, ys
 
 
+def _plot_has_symbols(plot_name: str) -> bool:
+    """True when a plot renders symbols (scatter, line+symbol, area).
+
+    Read via `get -k`: symbol plots report >= 1, column/bar/line report 0.
+    Symbol commands (-k/-z) must never reach bar-type plots — they
+    corrupt the bars' pattern (observed on Origin 2020).
+    """
+    if not execute_labtalk(f"__mcpk = 0; get {plot_name} -k __mcpk;"):
+        return False
+    return get_lt_var("__mcpk") >= 1
+
+
+# Share of the axis length left free beyond the first and last symbol.
+_EDGE_MARGIN = 0.04
+
+
+@read_sources_once()
+def _error_bars(graph_name: str) -> list:
+    """(x or None, low, high) of every Y error bar. An error plot follows the
+    data plot it belongs to. Best-effort, like ``_collect_xy``."""
+    o = get_origin()
+    bars, y_source = [], None
+    for info in get_plot_info(graph_name):
+        book, _, short = info["name"].rpartition("_")
+        found = _find_source_column(o, book, short) if book else None
+        source = (f"[{book}]{found[0]}", found[1], found[2]) if found else None
+        if not info["is_error"]:
+            y_source = source
+            continue
+        if source is None or y_source is None or source[0] != y_source[0]:
+            continue
+        target, err_idx = source[:2]
+        _target, y_idx, x_idx = y_source
+        data = _read_once(("data", target), lambda: o.GetWorksheet(target))
+        if not isinstance(data, (list, tuple)):
+            continue
+        for row in data:
+            if max(err_idx, y_idx) >= len(row):
+                continue
+            y, err = _cell_number(row[y_idx]), _cell_number(row[err_idx])
+            if y is not None and err is not None:
+                x = None
+                if x_idx is not None and x_idx < len(row):
+                    x = _cell_number(row[x_idx])
+                bars.append((x, y - abs(err), y + abs(err)))
+    return bars
+
+
+def error_bar_ends(graph_name: str) -> list:
+    """Y values at both ends of every Y error bar."""
+    return [end for _x, low, high in _error_bars(graph_name) for end in (low, high)]
+
+
+def edge_margin(graph_name: str) -> float:
+    """Share of the axis to leave free at each end: 0 for lines alone, which
+    may touch the frame, else enough for a symbol."""
+    infos = get_plot_info(graph_name)
+    if any(p["is_error"] for p in infos) or any(
+            _plot_has_symbols(p["name"]) for p in infos):
+        return _EDGE_MARGIN
+    return 0.0
+
+
+def pad_range(lo: float, hi: float, margin: float, is_log: bool) -> tuple:
+    """(lo, hi) widened at both ends by ``margin`` of the axis length."""
+    if not margin:
+        return lo, hi
+    if is_log:
+        factor = (hi / lo) ** margin
+        return lo / factor, hi * factor
+    pad = (hi - lo) * margin
+    # Without the rounding 1.2 - 0.04 * 3 reads 1.0799999999999998 in Origin.
+    digits = 3 - math.floor(math.log10(abs(pad)))
+    return round(lo - pad, digits), round(hi + pad, digits)
+
+
 def _corner_rect(values: dict, corner: str, pad: float = 0.03):
     """Data-coordinate rectangle the legend box occupies at a corner."""
     x_range = values["x_to"] - values["x_from"]
@@ -508,12 +696,16 @@ def choose_legend_corner_overlap(
     points = [(x, y) for x, y in zip(xs, ys) if x is not None]
     if not points:
         return fallback, 0
+    bars = _error_bars(graph_name)
     corners = ["top-right", "top-left", "bottom-right", "bottom-left"]
     counts = {}
     for corner in corners:
         rx0, rx1, ry0, ry1 = _corner_rect(values, corner)
         counts[corner] = sum(
             1 for x, y in points if rx0 <= x <= rx1 and ry0 <= y <= ry1
+        ) + sum(
+            1 for x, low, high in bars
+            if x is not None and rx0 <= x <= rx1 and low <= ry1 and high >= ry0
         )
     fewest = min(counts.values())
     order = ([preferred] if preferred else []) + corners
@@ -581,6 +773,53 @@ def set_graph_title(graph_name: str, title: str) -> None:
 
 
 _OUTSIDE_RIGHT_EDGE_PCT = 66.0  # plot-box right edge after shrinking, % of page
+_RIGHT_AXIS_ROOM_PCT = 14.0  # tick labels + title, when the title can't be read
+
+
+def remove_layer_legend(graph_name: str, layer: int) -> None:
+    """Remove the legend Origin makes for the curves of an added layer."""
+    execute_labtalk(f"win -a {graph_name}; page.active = {layer};")
+    execute_labtalk("label -r legend;")
+    set_lt_str("_opm_lg$", "")
+    # Without a legend Origin takes the property's name for its text.
+    if execute_labtalk("_opm_lg$ = legend.text$;") and get_lt_str(
+            "_opm_lg$") not in ("", "legend.text$"):
+        execute_labtalk("legend.show = 0;")
+    execute_labtalk("page.active = 1;")
+
+
+def _read_numbers(reads: dict):
+    """{key: value} of LabTalk expressions, or None if one can't be read."""
+    vals = {}
+    for key, expr in reads.items():
+        if not execute_labtalk(f"__mcp_{key} = {expr};"):
+            return None
+        vals[key] = get_lt_var(f"__mcp_{key}")
+    return vals
+
+
+def _right_axis_room(page_w: float, layer_left: float, layer_w: float) -> float:
+    """Page units that the tick labels and title of a right Y axis take up
+    beside the plot; 0 without one. Leaves the first layer active."""
+    pages = _read_numbers({"nlayers": "page.nlayers"})
+    room = 0.0
+    for layer in range(2, int(pages["nlayers"]) + 1 if pages else 2):
+        execute_labtalk(f"page.active = {layer};")
+        box = _read_numbers(
+            {"l2_unit": "layer.unit", "l2_left": "layer.left", "l2_w": "layer.width"})
+        # A right axis lies on the same box as the first layer; a panel does not.
+        # Unit 7 is % of the linked layer, 1 is % of the page.
+        same = (0.0, 100.0) if box and box["l2_unit"] == 7 else (layer_left, layer_w)
+        if box is None or abs(box["l2_left"] - same[0]) > 1 or abs(box["l2_w"] - same[1]) > 1:
+            continue
+        title = _read_numbers({"yr_left": "yr.left", "yr_w": "yr.width"})
+        plot_right = (layer_left + layer_w) / 100.0 * page_w
+        needed = _RIGHT_AXIS_ROOM_PCT / 100.0 * page_w
+        if title is not None and title["yr_left"] > plot_right:
+            needed = title["yr_left"] + title["yr_w"] - plot_right
+        room = max(room, needed)
+    execute_labtalk("page.active = 1;")
+    return room
 
 
 def _place_legend_outside(graph_name: str) -> bool:
@@ -600,12 +839,16 @@ def _place_legend_outside(graph_name: str) -> bool:
         return False
     page_w, page_h = vals["page_w"], vals["page_h"]
     legend_w, legend_h = vals["legend_w"], vals["legend_h"]
-    new_w = _OUTSIDE_RIGHT_EDGE_PCT - vals["layer_left"]
+    axis_room = _right_axis_room(page_w, vals["layer_left"], vals["layer_w"])
+    # The legend goes beyond a right axis. A wide one makes the plot narrower.
+    edge_pct = min(_OUTSIDE_RIGHT_EDGE_PCT,
+                   97.0 - (axis_room + legend_w) / page_w * 100.0)
+    new_w = edge_pct - vals["layer_left"]
     if new_w < 35.0:  # too cramped to free a usable strip
         return False
     execute_labtalk(f"win -a {graph_name}; layer.width = {new_w};")
-    plot_right = _OUTSIDE_RIGHT_EDGE_PCT / 100.0 * page_w
-    left = plot_right + 0.02 * page_w
+    plot_right = edge_pct / 100.0 * page_w
+    left = plot_right + axis_room + 0.02 * page_w
     left = min(left, page_w - legend_w - 0.01 * page_w)  # keep on the page
     top = (vals["layer_top"] + vals["layer_h"] / 2.0) / 100.0 * page_h - legend_h / 2.0
     # First left-set clamps inside the frame; the second escapes it.

@@ -109,7 +109,7 @@ def test_refused_load_names_unsaved_changes_and_both_ways_out(fake_origin, tmp_p
     assert not any("doc -s" in s for s in fake_origin.executed)
 
 
-# --- known bug, still open -------------------------------------------------- #
+# --- legend text -------------------------------------------------------------- #
 
 
 def _graph_with_named_column(fake_origin):
@@ -119,15 +119,13 @@ def _graph_with_named_column(fake_origin):
     return column
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "open bug: legend text is stored in the column's Long Name, which also "
-    "changes axis titles built from it; the fix needs checking on a real Origin"))
 def test_legend_text_leaves_the_data_column_alone(fake_origin):
     from origin_pro_mcp.tools.style_helpers import set_legend_entries
 
     column = _graph_with_named_column(fake_origin)
     set_legend_entries("Graph1", ["Sample 1"])
     assert column.LongName == "Resistance"
+    assert fake_origin.legend_text == "\\l(1) Sample 1"
 
 
 # --- commands this server must never send ----------------------------------- #
