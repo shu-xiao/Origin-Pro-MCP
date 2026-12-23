@@ -128,6 +128,17 @@ def release_session_origin() -> None:
     gc.collect()
 
 
+def park_session_origin() -> None:
+    """Drop this thread's proxy but KEEP the remembered project and factory.
+
+    Used by the daemon's idle release: the Origin window stays open, and the
+    session expects to come back to it (or, if the user closed it meanwhile, to
+    reopen the remembered project in a fresh instance via :func:`get_origin`)."""
+    if hasattr(_state, "origin"):
+        del _state.origin
+    gc.collect()
+
+
 # --------------------------------------------------------------------------- #
 # Session-ledger seam (registered by the daemon; None in in-process mode)      #
 # --------------------------------------------------------------------------- #
