@@ -237,7 +237,8 @@ def curve_fit(
                   line, poly2-5, exp1, exp2, expgrow1, expdecay1,
                   gauss, lorentz, voigt, power, lognormal, logistic,
                   boltzmann, hill, sine
-        y_error_col: Y error column (1-based, 0=none)
+        y_error_col: Y error column (1-based, 0=none). When given, points are
+                     weighted by 1/error^2 (Origin's "instrumental" weighting).
         plot_on_graph: Optional name of an existing graph — the fitted
                        curve is drawn on it as a line (paper style:
                        data symbols + fit line). Also keeps the fit
@@ -365,9 +366,12 @@ def curve_fit(
     else:
         fdf_name, param_names = FITTING_FUNCTIONS[safe_function]
     data_ref = f"{sheet_ref}!({safe_x_col},{safe_y_col})"
+    weight_opt = ""
     if y_error_col > 0:
         safe_error_col = positive_column(y_error_col, "y_error_col")
         data_ref = f"{sheet_ref}!({safe_x_col},{safe_y_col},{safe_error_col})"
+        # Origin 2018 ignores the error column unless a weight method is named.
+        weight_opt = " weight:=ins"
     # Restrict to the resolved row block (empty when no x_min/x_max given).
     data_ref += row_subrange
 
@@ -375,7 +379,7 @@ def curve_fit(
     # (probe-verified: replica is the count of ADDITIONAL copies).
     replica_opt = f" replica:={peaks - 1}" if is_multi else ""
     if not execute_labtalk(
-        f"nlbegin iy:={data_ref} func:={fdf_name}{replica_opt} nltree:={_TREE};"
+        f"nlbegin iy:={data_ref} func:={fdf_name}{replica_opt}{weight_opt} nltree:={_TREE};"
     ):
         execute_labtalk("nlend;")
         msg = (
