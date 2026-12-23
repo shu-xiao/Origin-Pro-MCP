@@ -1608,6 +1608,7 @@ class Daemon:
               live_origin_pids: Optional[Callable[[], set]] = None,
               idle_release_after: float = 0.0,
               reconnector: Optional[OriginReconnector] = None,
+              version_note: Optional[Callable[[], Optional[str]]] = None,
               monitor_tick: float = 0.01) -> bool:
         """Acquire the singleton, sweep any orphans left by a crashed prior
         daemon, start the server/pool/watchdog/monitor, write the lockfile, and
@@ -1619,6 +1620,7 @@ class Daemon:
         if lockfile_path is None:
             lockfile_path = default_lockfile_path()
         self._lockfile_path = lockfile_path
+        self._version_note = version_note
         self._spawn_log_path = os.path.join(
             os.path.dirname(lockfile_path), "spawned-pids.log"
         )
@@ -1921,6 +1923,10 @@ class Daemon:
                                           attach_available)
         except Exception:
             notice = None
+        # An Origin version nobody has tested: say so once per session.
+        note = self._version_note() if self._version_note is not None else None
+        if note:
+            notice = f"{notice}\n{note}" if notice else note
         # Record the freshly-minted session (fresh entry: no stale pid/project).
         try:
             self._ledger_write(session_id,
@@ -2862,7 +2868,7 @@ def _real_origin_factory():
     pid: Optional[int] = None
     with _LAUNCH_LOCK:
         before = _origin_process_pids()
-        with origin_install.explain_missing_origin():
+        with origin_install.explain_launch_failure():
             instance = win32com.client.DispatchEx("Origin.Application")
         # DispatchEx returns once the server is connectable, but the process may
         # take a moment to appear in the task list — poll briefly.
@@ -2981,7 +2987,7 @@ def _attach_origin_factory():
     origin_install.require_origin()
     import win32com.client  # Windows-only; imported lazily on the worker thread
 
-    with origin_install.explain_missing_origin():
+    with origin_install.explain_launch_failure():
         inst = win32com.client.Dispatch("Origin.ApplicationSI")
     try:
         inst.Visible = _origin_visible()
@@ -3112,7 +3118,9 @@ def main(argv: Optional[list] = None) -> int:
                         attach_get_pid=_attach_get_pid,
                         dialog_watchdog_factory=dialog_watchdog_factory,
                         idle_release_after=_idle_release_from_env(),
-                        reconnector=resolve_reconnector(factory)):
+                        reconnector=resolve_reconnector(factory),
+                        version_note=(origin_install.version_note
+                                      if factory is _real_origin_factory else None)):
         return 0  # another daemon owns the singleton; the loser exits cleanly
 
     stop = threading.Event()
