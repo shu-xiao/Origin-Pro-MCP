@@ -395,6 +395,7 @@ def _collect_xy(graph_name: str):
     """
     o = get_origin()
     xs, ys = [], []
+    sheets = {}  # curves often share a sheet: read each sheet once
     for info in get_plot_info(graph_name):
         if info["is_error"]:
             continue
@@ -408,7 +409,10 @@ def _collect_xy(graph_name: str):
         sheet_name, y_idx, x_idx, _col = found
         if y_idx is None:
             continue
-        data = o.GetWorksheet(f"[{book}]{sheet_name}")
+        target = f"[{book}]{sheet_name}"
+        if target not in sheets:
+            sheets[target] = o.GetWorksheet(target)
+        data = sheets[target]
         if not isinstance(data, (list, tuple)):
             continue
         for row in data:

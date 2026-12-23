@@ -72,6 +72,9 @@ EMPTY_CLOSE_WAIT_DEFAULT: float = 3.5
 # button (Origin refuses to close while a COM client holds it). The next tool
 # call reconnects. 0 disables. env: ORIGIN_PRO_MCP_IDLE_RELEASE
 IDLE_RELEASE_DEFAULT: float = 120.0
+# How often the watchdog and the monitor look at their deadlines (seconds). All
+# deadlines are whole seconds, so a shorter tick only costs idle CPU.
+MONITOR_TICK: float = 0.25
 # LabTalk string that marks which Origin a released session must return to.
 _RELEASE_TOKEN_VAR = "_opm_release_tok$"
 
@@ -3204,6 +3207,7 @@ def main(argv: Optional[list] = None) -> int:
                         dispatch_kill_grace=dispatch_kill_grace,
                         autosave_interval=autosave_interval,
                         autosave_policy=autosave_policy,
+                        monitor_tick=MONITOR_TICK,
                         attach_factory=attach_factory,
                         attach_get_pid=_attach_get_pid,
                         dialog_watchdog_factory=dialog_watchdog_factory,

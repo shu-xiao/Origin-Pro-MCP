@@ -597,3 +597,13 @@ def test_graph_title_is_text_above_the_plot(fake_origin):
     assert 'title.text$ = "My title";' in done
     assert "title.top = layer.top" in done and "title.left = (layer.left" in done
     assert "-s " not in done and "title.x" not in done
+
+
+def test_curves_from_one_sheet_read_it_once(fake_origin):
+    """Every curve used to fetch the whole sheet again."""
+    from origin_pro_mcp.tools.style_helpers import _collect_xy
+
+    _sheet(fake_origin, [3, 0], [(1.0, 4.0), (2.0, 5.0)], "B")
+    fake_origin.graphs[0].plot_names *= 5
+    assert len(_collect_xy("Graph1")[1]) == 10
+    assert len(fake_origin.get_worksheet_calls) == 1
