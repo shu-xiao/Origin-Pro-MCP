@@ -390,6 +390,18 @@ def test_apply_publication_style_uses_explicit_axis_bounds(fake_origin, monkeypa
     assert "layer.y.to = 100.0;" in joined
 
 
+def test_empty_cells_do_not_stretch_the_axes(fake_origin):
+    from origin_pro_mcp.tools.style_helpers import _collect_xy
+
+    fake_origin.books = [FakeBook("Book1", [FakeSheet(
+        "Sheet1", [FakeColumn("A", col_type=3), FakeColumn("B", col_type=0)])])]
+    fake_origin.graphs = [FakeGraph("Graph1", plot_names=["Book1_B"])]
+    fake_origin.worksheet_data = [
+        (1.0, 5.0), (2.0, -1.23456789e-300), (3.0, 1.7e308), (None, 6.0),
+        (1.7e308, 6.0), (4.0, 0.0), (5.0,)]
+    assert _collect_xy("Graph1") == ([1.0, 4.0], [5.0, 0.0])
+
+
 def test_apply_publication_style_skips_axis_when_data_unreadable(fake_origin, monkeypatch):
     from origin_pro_mcp.tools import style
 
