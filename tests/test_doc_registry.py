@@ -1,6 +1,6 @@
 """Doc-vs-registry consistency check.
 
-Guards against documentation drift: every tool name referenced in README.md
+Guards against documentation drift: every tool name referenced in docs/GUIDE.md
 and the bundled publication-figure skill (call-style `name(...)` snippets or
 markdown tool-table rows) must actually exist in the live MCP tool registry.
 """
@@ -16,7 +16,7 @@ from origin_pro_mcp.app import mcp  # noqa: E402
 import origin_pro_mcp.server  # noqa: E402,F401
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-README = REPO_ROOT / "README.md"
+GUIDE = REPO_ROOT / "docs" / "GUIDE.md"
 SKILLS = REPO_ROOT / "src" / "origin_pro_mcp" / "skills"
 
 # Identifiers that appear as `name(...)` in the docs but are NOT MCP tools
@@ -59,10 +59,10 @@ def _referenced_names(text: str, *, table_text: str = "") -> set:
 
 def test_readme_tool_references_are_registered():
     registered = _registered_tool_names()
-    text = README.read_text(encoding="utf-8")
+    text = GUIDE.read_text(encoding="utf-8")
     referenced = _referenced_names(text, table_text=_tool_table_section(text))
     unknown = referenced - registered
-    assert not unknown, f"README.md references unregistered tool names: {sorted(unknown)}"
+    assert not unknown, f"docs/GUIDE.md references unregistered tool names: {sorted(unknown)}"
 
 
 @pytest.mark.parametrize("skill", ["publication-figure.md", "colormap-3d-figures.md"])
@@ -78,8 +78,8 @@ def test_skill_tool_references_are_registered(skill):
 
 def test_readme_tool_count_matches_registry():
     registered = _registered_tool_names()
-    match = re.search(r"Available Tools \((\d+) total\)", README.read_text(encoding="utf-8"))
-    assert match, "README.md is missing the 'Available Tools (N total)' header"
+    match = re.search(r"Available Tools \((\d+) total\)", GUIDE.read_text(encoding="utf-8"))
+    assert match, "docs/GUIDE.md is missing the 'Available Tools (N total)' header"
     assert int(match.group(1)) == len(registered)
 
 

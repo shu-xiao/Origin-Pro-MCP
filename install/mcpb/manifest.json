@@ -1,0 +1,37 @@
+{
+  "manifest_version": "0.4",
+  "name": "origin-pro",
+  "display_name": "Origin Pro",
+  "version": "0.3.1",
+  "description": "Control OriginLab Origin/OriginPro on this Windows PC: worksheets, graphs, styling, fitting and export.",
+  "author": {
+    "name": "shu-xiao",
+    "url": "https://github.com/shu-xiao"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shu-xiao/Origin-Pro-MCP"
+  },
+  "homepage": "https://github.com/shu-xiao/Origin-Pro-MCP",
+  "license": "MIT",
+  "server": {
+    "type": "uv",
+    "entry_point": "src/server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": [
+        "tool",
+        "run",
+        "--quiet",
+        "--from",
+        "https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip",
+        "origin-pro-mcp"
+      ]
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "win32"
+    ]
+  }
+}

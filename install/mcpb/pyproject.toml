@@ -1,0 +1,6 @@
+# Claude Desktop prepares this environment when the extension is installed.
+[project]
+name = "origin-pro-extension"
+version = "0.3.1"
+requires-python = ">=3.10"
+dependencies = ["origin-pro-mcp @ https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip"]
