@@ -430,7 +430,9 @@ def _wait_closed(o, pid, timeout: float) -> bool:
 def load_project(file_path: str) -> str:
     """Open an Origin project file, replacing the current project.
 
-    Unsaved changes in the current project are discarded. Before opening,
+    Save the current project first if it matters: Origin 2020 discards its
+    unsaved changes, while Origin 2018 refuses to open another file until they
+    are saved or dropped (the error then says how). Before opening,
     the file is copied to ``<file>.bak`` (once per session per file), so the
     on-disk original stays recoverable whatever later saves do. When
     ORIGIN_PRO_MCP_ALLOWED_ROOTS is set, a file outside those folders is
@@ -462,7 +464,13 @@ def load_project(file_path: str) -> str:
     if is_writable_path(path):
         _backup_existing(path)
     if not o.Load(path):
-        msg = f"Origin could not open the project file: {path}"
+        msg = (
+            f"Origin could not open the project file: {path}. If the current "
+            "project has unsaved changes, Origin 2018 refuses to replace it: "
+            "call save_project to keep them, or run_labtalk('doc -s;', "
+            "confirm=True) to drop them for good, then load again. Otherwise "
+            "the file may be damaged or from a newer Origin."
+        )
         raise ValueError(msg)
     # Verify the load actually took: Origin sometimes returns success while the
     # attached instance stays empty (the "success but list_worksheets empty"

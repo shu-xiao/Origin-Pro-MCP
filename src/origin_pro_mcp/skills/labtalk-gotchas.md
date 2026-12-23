@@ -149,6 +149,30 @@ doc -uw;
 Check the axes with `axis`/`get_labtalk_variable` (or an exported image)
 after any `plotxy`, since the call itself still reports success.
 
+## Other traps seen in real use (Origin 2018)
+
+Each of these reported success, or a misleading error, while doing something
+else. They were seen in use, not probed systematically.
+
+- **`newsheet`/`impCSV` change the book**: they can rename the workbook and
+  open sparkline graph windows. Use `import_data`, which returns the real book
+  name and cleans up, or re-read the names with `list_worksheets`.
+- **`plotxy` groups the curves it adds**, so a color set on one is taken over
+  by the group. Run `layer -gu;` (or `ungroup_plots`) before styling.
+- **`plotxy` rebuilds the legend** and moves the axes. `rescale:=0` keeps the
+  axes; set the legend last.
+- **Several graphs made from a template in ONE script can end up as layers of
+  one graph.** Create one graph per `run_labtalk` call.
+- **`set %C -b/-e` limits the rows of the DATASET, not of one curve**: every
+  other graph that shares the dataset loses the same points.
+- **Short range names such as `T`, `M` or `F` can fail** as `range` variables.
+  Use longer names (`rngTemp`).
+- **New graphs land in the current Project Explorer folder.** Go to the wanted
+  folder with `pe_cd` first.
+- **`set_legend` and `apply_publication_style` store legend text in the
+  columns' Long Names.** An axis title built from the long name, such as
+  `%(?Y)`, changes with it; set the axis titles afterwards with `axis`.
+
 ## Readable properties vs. the missing-value sentinel
 
 `layer.x/y.*` properties (from/to/inc/thickness/ticks/majorLen) read back

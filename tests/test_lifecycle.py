@@ -404,7 +404,8 @@ def test_idle_self_exit_shuts_down_and_removes_lockfile(lifecycle, tmp_path):
 
     assert _wait_until(lambda: daemon.running is False)
     assert _wait_until(lambda: not os.path.exists(lockfile))
-    assert daemon._stopped_event.is_set()
+    # stop() sets the event AFTER it removes the lockfile: wait, don't sample.
+    assert daemon._stopped_event.wait(5.0)
 
 
 # --------------------------------------------------------------------------- #

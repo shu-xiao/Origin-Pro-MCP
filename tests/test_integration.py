@@ -3,14 +3,21 @@ import os
 
 import pytest
 
-from origin_pro_mcp.origin_connection import get_origin
-
 pytestmark = pytest.mark.requires_origin
 
 def test_full_workflow():
     import win32com.client
 
-    o = win32com.client.gencache.EnsureDispatch("Origin.ApplicationSI")
+    # A private instance: ApplicationSI would attach to the Origin the user has
+    # open, and NewProject would then throw their project away.
+    o = win32com.client.DispatchEx("Origin.Application")
+    try:
+        _run_workflow(o)
+    finally:
+        o.Exit()
+
+
+def _run_workflow(o):
     o.NewProject()
 
     # 1. Create workbook with data
