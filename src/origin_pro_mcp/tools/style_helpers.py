@@ -132,6 +132,9 @@ def _find_source_column(o, book: str, short: str):
     projects. Uses the crash-safe shared ``sheet_names`` (LabTalk) + direct
     ``FindWorksheet``, isolating each column read.
 
+    ``x_index`` is the X column the plot uses: the nearest one to the LEFT of
+    the Y column (X1,Y1,X2,Y2 sheets), else the first one to its right.
+
     Returns (sheet_name, y_index, x_index, col_object) or None.
     """
     for sheet in (sheet_names(book) or _com_book_sheet_names(o, book)):
@@ -145,6 +148,7 @@ def _find_source_column(o, book: str, short: str):
             continue
         y_idx = x_idx = None
         col_obj = None
+        x_cols = []
         for k in range(ncols):
             try:
                 col = cols.Item(k)
@@ -155,8 +159,11 @@ def _find_source_column(o, book: str, short: str):
             if name == short:
                 y_idx, col_obj = k, col
             if ctype == _COM_COLTYPE_X:
-                x_idx = k
+                x_cols.append(k)
         if col_obj is not None:
+            left = [k for k in x_cols if k < y_idx]
+            if x_cols:
+                x_idx = left[-1] if left else x_cols[0]
             return sheet, y_idx, x_idx, col_obj
     return None
 
