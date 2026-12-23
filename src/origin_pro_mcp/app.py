@@ -3,6 +3,7 @@ import sys
 
 from mcp.server.fastmcp import FastMCP
 
+from .settings import load_settings
 from .skills import SERVER_INSTRUCTIONS
 
 mcp = FastMCP("origin-pro", log_level="ERROR", instructions=SERVER_INSTRUCTIONS)
@@ -38,6 +39,7 @@ def require_windows() -> None:
 def main():
     """Entry point for uvx / console_scripts."""
     require_windows()
+    load_settings()
     if use_daemon():
         from .shim import run_stdio
 
