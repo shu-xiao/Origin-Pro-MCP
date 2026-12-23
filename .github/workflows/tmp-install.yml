@@ -1,0 +1,37 @@
+name: tmp-install
+on: { pull_request: }
+permissions: { contents: read }
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - shell: cmd
+        run: |
+          where uvx
+          where winget
+          call install\setup.cmd <nul
+          echo setup exit %errorlevel%
+      - shell: cmd
+        run: call install\setup.cmd <nul
+      - shell: pwsh
+        run: |
+          $env:PATH += ";$env:LOCALAPPDATA\Microsoft\WinGet\Links;$env:USERPROFILE\.local\bin"
+          Copy-Item install\origin-pro.mcpb b.zip; Expand-Archive b.zip b
+          @'
+          import json, subprocess, sys, time
+          msg = [{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":2,"method":"tools/list"}]
+          args = json.load(open("b/manifest.json"))["server"]["mcp_config"]
+          for cmd in ([args["command"], *args["args"]], ["uv","run","--directory","b","src/server.py"]):
+              t = time.time()
+              p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+              for m in msg: p.stdin.write(json.dumps(m)+"\n")
+              p.stdin.flush()
+              while True:
+                  r = json.loads(p.stdout.readline())
+                  if r.get("id") == 2: break
+              print(cmd[:3], "tools:", len(r["result"]["tools"]), "seconds:", round(time.time()-t,1), flush=True)
+              p.kill()
+          '@ | Set-Content c.py
+          python c.py
