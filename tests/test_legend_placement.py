@@ -43,3 +43,64 @@ def test_outside_unavailable_falls_back_to_corner(monkeypatch):
     result = sh.place_legend_avoiding_data("Graph1")
     assert result == "bottom-left"
     assert calls == [("corner", "Graph1", "bottom-left")]
+
+
+def _outside(monkeypatch, legend_w, title=(7200.0, 1500.0, 300.0)):
+    """Run the outside placement on a 10000-wide page: plot box from 15 to 70 %,
+    right axis title at `title` (left, width, height). Returns the layer width
+    (None if refused) and the legend's left edge."""
+    scripts, active = [], [1]
+    values = {
+        "page.width": 10000.0, "page.height": 8000.0, "layer.left": 15.0,
+        "layer.top": 10.0, "layer.width": 55.0, "layer.height": 70.0,
+        "legend.width": legend_w, "legend.height": 1000.0, "page.nlayers": 2.0,
+    }
+    if title:
+        values.update(zip(("yr.left", "yr.width", "yr.height"), title))
+    read = {}
+
+    def execute(script):
+        scripts.append(script)
+        if script.startswith("__mcp_"):
+            name, expr = script.rstrip(";").split(" = ")
+            if expr not in values:
+                return False
+            read[name] = values[expr]
+        return True
+
+    monkeypatch.setattr(sh, "execute_labtalk", execute)
+    monkeypatch.setattr(sh, "get_lt_var", read.get)
+    placed = sh._place_legend_outside("Graph1")
+    joined = " ".join(scripts)
+    width = joined.split("layer.width = ")[-1].split(";")[0] if placed else None
+    left = joined.split("legend.left = ")[-1].split(";")[0] if placed else None
+    return width and float(width), left and float(left)
+
+
+def test_outside_legend_clears_the_right_axis(monkeypatch):
+    """It lay on the right axis' title and tick labels (Origin 2018)."""
+    width, left = _outside(monkeypatch, legend_w=1500.0)
+    edge = (15.0 + width) * 100
+    # The title ends 500 beyond the plot box; its shorter side lies along X.
+    assert left >= edge + 500 + 100
+    assert left + 1500 <= 10000
+
+
+def test_outside_legend_without_room_beside_the_right_axis(monkeypatch):
+    assert _outside(monkeypatch, legend_w=4500.0) == (None, None)
+
+
+def test_unreadable_right_axis_title_still_gets_room(monkeypatch):
+    width, left = _outside(monkeypatch, legend_w=1500.0, title=None)
+    assert left >= (15.0 + width) * 100 + 1400
+
+
+def test_leftover_legend_of_the_new_layer_is_removed(fake_origin):
+    from fakes import FakeGraph
+
+    fake_origin.graphs = [FakeGraph("Graph1", plot_names=["Book1_B"])]
+    fake_origin.legend_text = "\\l(1) %(1)"  # still there after `label -r`
+    sh.remove_layer_legend("Graph1", 2)
+    assert "label -r legend;" in fake_origin.executed
+    assert "legend.show = 0;" in fake_origin.executed
+    assert fake_origin.executed[-1] == "page.active = 1;"

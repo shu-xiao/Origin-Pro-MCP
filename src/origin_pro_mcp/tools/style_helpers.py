@@ -773,6 +773,49 @@ def set_graph_title(graph_name: str, title: str) -> None:
 
 
 _OUTSIDE_RIGHT_EDGE_PCT = 66.0  # plot-box right edge after shrinking, % of page
+_RIGHT_AXIS_ROOM_PCT = 14.0  # tick labels + title, when the title can't be read
+
+
+def remove_layer_legend(graph_name: str, layer: int) -> None:
+    """Remove the legend Origin makes for the curves of an added layer."""
+    execute_labtalk(f"win -a {graph_name}; page.active = {layer};")
+    execute_labtalk("label -r legend;")
+    set_lt_str("_opm_lg$", "")
+    if execute_labtalk("_opm_lg$ = legend.text$;") and get_lt_str("_opm_lg$"):
+        execute_labtalk("legend.show = 0;")
+    execute_labtalk("page.active = 1;")
+
+
+def _read_numbers(reads: dict):
+    """{key: value} of LabTalk expressions, or None if one can't be read."""
+    vals = {}
+    for key, expr in reads.items():
+        if not execute_labtalk(f"__mcp_{key} = {expr};"):
+            return None
+        vals[key] = get_lt_var(f"__mcp_{key}")
+    return vals
+
+
+def _right_axis_room(page_w: float, layer_left: float, layer_w: float) -> float:
+    """Page units that the tick labels and title of a right Y axis take up
+    beside the plot; 0 without one. Leaves the first layer active."""
+    pages = _read_numbers({"nlayers": "page.nlayers"})
+    room = 0.0
+    for layer in range(2, int(pages["nlayers"]) + 1 if pages else 2):
+        execute_labtalk(f"page.active = {layer};")
+        box = _read_numbers({"l2_left": "layer.left", "l2_w": "layer.width"})
+        # A right axis lies on the same box as the first layer; a panel does not.
+        if box is None or abs(box["l2_left"] - layer_left) > 1 or abs(box["l2_w"] - layer_w) > 1:
+            continue
+        title = _read_numbers({"yr_left": "yr.left", "yr_w": "yr.width", "yr_h": "yr.height"})
+        plot_right = (layer_left + layer_w) / 100.0 * page_w
+        needed = _RIGHT_AXIS_ROOM_PCT / 100.0 * page_w
+        if title is not None and title["yr_left"] > plot_right:
+            # The title is turned by 90 degrees: its shorter side lies along X.
+            needed = title["yr_left"] + min(title["yr_w"], title["yr_h"]) - plot_right
+        room = max(room, needed)
+    execute_labtalk("page.active = 1;")
+    return room
 
 
 def _place_legend_outside(graph_name: str) -> bool:
@@ -792,12 +835,16 @@ def _place_legend_outside(graph_name: str) -> bool:
         return False
     page_w, page_h = vals["page_w"], vals["page_h"]
     legend_w, legend_h = vals["legend_w"], vals["legend_h"]
-    new_w = _OUTSIDE_RIGHT_EDGE_PCT - vals["layer_left"]
+    edge_pct = _OUTSIDE_RIGHT_EDGE_PCT
+    axis_room = _right_axis_room(page_w, vals["layer_left"], vals["layer_w"])
+    if axis_room:  # the legend goes beyond the right axis, if there is room
+        edge_pct = min(edge_pct, 97.0 - (axis_room + legend_w) / page_w * 100.0)
+    new_w = edge_pct - vals["layer_left"]
     if new_w < 35.0:  # too cramped to free a usable strip
         return False
     execute_labtalk(f"win -a {graph_name}; layer.width = {new_w};")
-    plot_right = _OUTSIDE_RIGHT_EDGE_PCT / 100.0 * page_w
-    left = plot_right + 0.02 * page_w
+    plot_right = edge_pct / 100.0 * page_w
+    left = plot_right + axis_room + 0.02 * page_w
     left = min(left, page_w - legend_w - 0.01 * page_w)  # keep on the page
     top = (vals["layer_top"] + vals["layer_h"] / 2.0) / 100.0 * page_h - legend_h / 2.0
     # First left-set clamps inside the frame; the second escapes it.

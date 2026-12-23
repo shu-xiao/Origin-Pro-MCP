@@ -904,8 +904,9 @@ def add_second_y_axis(
     # and re-place it away from the data via the shared placer.
     import time
 
-    from .style_helpers import place_legend_avoiding_data
+    from .style_helpers import place_legend_avoiding_data, remove_layer_legend
 
+    remove_layer_legend(safe_graph, layer)
     legend_texts[f"@{layer}.1"] = f"%({layer}.1)"
     rebuild_legend(safe_graph, legend_texts)
     execute_labtalk("legend.background = 0;")
