@@ -280,7 +280,22 @@ def require_worksheet(book: str, sheet: str) -> str:
 
 def require_graph(graph_name: str):
     """Return the graph's Layer1, or raise with the list of open graphs."""
-    layer = get_origin().FindGraphLayer(f"[{graph_name}]Layer1")
+    o = get_origin()
+    layer = o.FindGraphLayer(f"[{graph_name}]Layer1")
+    if layer is None:
+        # Origin 2018 (9.5): FindGraphLayer rejects "[Page]Layer1" and only
+        # accepts the bare page name; walk GraphPages as a version-safe fallback.
+        # Origin window names are case-insensitive, so match the same way.
+        wanted = graph_name.casefold()
+        try:
+            pages = o.GraphPages
+            for i in range(pages.Count):
+                page = pages.Item(i)
+                if str(page.Name).casefold() == wanted and page.Layers.Count:
+                    layer = page.Layers.Item(0)
+                    break
+        except Exception:  # noqa: BLE001 - best-effort COM guard
+            layer = None
     if layer is None:
         graphs = ", ".join(graph_names()) or "(none)"
         msg = f"Graph '{graph_name}' not found. Open graphs: {graphs}."
