@@ -45,6 +45,14 @@ _LABTALK_CONFIRM_PATTERNS: Final = (
         re.IGNORECASE | re.MULTILINE)),
     ("win -c/-cd/-ct", re.compile(
         rf"\b{_abbreviations('window')}\s*-\s*c[dt]?\b", re.IGNORECASE)),
+    # Embedded Python (Origin 2021+) runs any code; pip installs packages.
+    ("python./py.", re.compile(r"\b(?:python|py)\s*\.\s*[A-Za-z]", re.IGNORECASE)),
+    ("pip", re.compile(r"(?:^|[;{})])\s*pip\s+[-\w]", re.IGNORECASE | re.MULTILINE)),
+    # A statement that starts with text substitution runs whatever the variable
+    # holds, which this scan cannot see. `%A = "text"` only assigns.
+    ("a command built from a variable (%A, %(name$), $(...))", re.compile(
+        r"(?:^|[;{})])\s*(?:%\(|\$\(|%[A-Z](?=\s*(?:[;}]|$)|\s+[-\w\"%]))",
+        re.IGNORECASE | re.MULTILINE)),
     ("label -r", re.compile(rf"\b{_abbreviations('label')}\s*-\s*r\b", re.IGNORECASE)),
 )
 

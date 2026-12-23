@@ -536,3 +536,22 @@ def activate_window(name: str, field: str = "window") -> None:
             f"Open workbooks: {books}. Open graphs: {graphs}."
         )
         raise ValueError(msg)
+
+
+def activate_sheet(book: str, sheet: str) -> None:
+    """Make ``sheet`` the active sheet of ``book``, or raise.
+
+    ``wks.*`` and ``col()`` act on whatever sheet is active. If the switch fails
+    unnoticed, the next command changes or deletes data in another sheet, so
+    every tool must go through this guard before such commands."""
+    from .labtalk_safe import labtalk_string
+
+    activate_window(book, "book_name")
+    ok = execute_labtalk(f'page.active$ = {labtalk_string(sheet, "sheet_name")};')
+    active = get_lt_str("wks.name$") if ok else ""
+    # An empty name means it could not be read, which proves nothing.
+    if not ok or (active and active.casefold() != sheet.casefold()):
+        now = f" ('{active}' is active)" if active else ""
+        msg = (f"Origin could not switch to sheet '{sheet}' of '{book}'{now}, so "
+               "nothing was done there. Try again.")
+        raise ValueError(msg)

@@ -40,7 +40,7 @@ def _find_layer_com(o, safe_graph_name: str):
     for i in range(count):
         try:
             page = pages.Item(i)
-            if page.Name != safe_graph_name:
+            if str(page.Name).casefold() != safe_graph_name.casefold():
                 continue
             layers = page.Layers
             if layers.Count:
@@ -120,7 +120,7 @@ def _com_book_sheet_names(o, book: str) -> list:
     for i in range(count):
         try:
             page = pages.Item(i)
-            if page.Name != book:
+            if str(page.Name).casefold() != book.casefold():
                 continue
             layers = page.Layers
             for j in range(layers.Count):

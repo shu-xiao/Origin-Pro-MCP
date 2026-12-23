@@ -1,7 +1,7 @@
 import json
 from ..app import mcp
 from ..origin_connection import (
-    activate_window,
+    activate_sheet,
     execute_labtalk,
     get_lt_var,
     get_origin,
@@ -336,8 +336,7 @@ def curve_fit(
     # Set column designations so Origin knows which is X and which is Y.
     # Must use the active-sheet `wks` form — sheet-qualified assignments
     # like `[Book]Sheet!col(n).type = ...` are silently ignored.
-    activate_window(safe_book, "data_book")
-    execute_labtalk(f'page.active$ = "{safe_sheet}";')
+    activate_sheet(safe_book, safe_sheet)
     execute_labtalk(f"wks.col{safe_x_col}.type = 4;")  # 4 = X
     execute_labtalk(f"wks.col{safe_y_col}.type = 1;")  # 1 = Y
 

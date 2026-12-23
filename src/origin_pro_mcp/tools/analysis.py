@@ -3,7 +3,7 @@ import math
 
 from ..app import mcp
 from ..origin_connection import (
-    activate_window,
+    activate_sheet,
     execute_labtalk,
     get_lt_str,
     get_lt_var,
@@ -21,8 +21,7 @@ _SMOOTH_METHODS = {"sg": 1, "savitzky_golay": 1, "adjacent": 2, "average": 2, "b
 
 def _activate_sheet(book: str, sheet: str) -> None:
     require_worksheet(book, sheet)
-    activate_window(book, "data_book")
-    execute_labtalk(f'page.active$ = "{sheet}";')
+    activate_sheet(book, sheet)
 
 
 def _ncols() -> int:
@@ -161,12 +160,14 @@ def _interpolate_impl(
     out_name = "Interp"
     # Never when the source IS that book: clearing it would erase the input.
     created = (safe_book.lower() == out_name.lower()
-               or out_name not in workbook_names())
+               or out_name.lower() not in (n.lower() for n in workbook_names()))
     if created:
         out_name = o.CreatePage(2, "Interp", "origin")
     else:
-        execute_labtalk(f'win -a {out_name}; page.active$ = "Sheet1"; wks.nrows = 0;')
-    execute_labtalk(f'win -a {out_name}; page.active$ = "Sheet1"; col(1) = data({x_min}, {x_max}, {step});')
+        activate_sheet(out_name, "Sheet1")
+        execute_labtalk("wks.nrows = 0;")
+    activate_sheet(out_name, "Sheet1")
+    execute_labtalk(f"col(1) = data({x_min}, {x_max}, {step});")
     # Address the source as the ACTIVE sheet — iy:=(x,y), as pkfind does — so
     # its name never goes into a range string; the Interp output stays explicit.
     _activate_sheet(safe_book, safe_sheet)
@@ -234,7 +235,7 @@ def _fft_impl(data_book: str, data_sheet: str, x_col: int, y_col: int) -> str:
 
 def _find_named_column(book: str, sheet: str, keyword: str):
     """1-based index of the first column whose long name contains keyword."""
-    execute_labtalk(f'win -a {book}; page.active$ = "{sheet}";')
+    activate_sheet(book, sheet)
     n = _ncols()
     for i in range(1, n + 1):
         lname = get_lt_str(f"wks.col{i}.lname$").lower()
@@ -261,7 +262,7 @@ def _delete_columns_by_lname(
     `names` or starts with any of `prefixes`, last one first. Stops at the first
     other column, or one in `keep`: deleting a column left of it would shift
     that column, and every later read by column number would get wrong data."""
-    execute_labtalk(f'win -a {book}; page.active$ = "{sheet}";')
+    activate_sheet(book, sheet)
     for i in range(_ncols(), 0, -1):
         ln = get_lt_str(f"wks.col{i}.lname$")
         if i in keep or not (ln in names or any(ln.startswith(p) for p in prefixes)):
