@@ -16,6 +16,7 @@ from .style_helpers import (
     graph_layer_execute,
     place_legend_avoiding_data,
     read_layer_value,
+    read_sources_once,
     require_data_plots,
     set_legend_entries,
     settle_new_plots,
@@ -191,6 +192,7 @@ def _set_axis_title_verified(
 
 
 @mcp.tool()
+@read_sources_once()
 def set_plot_style(
     graph_name: str,
     plot_index: int = 1,
@@ -480,6 +482,7 @@ def ungroup_plots(graph_name: str, plot_type: str = "line") -> str:
 
 
 @mcp.tool()
+@read_sources_once()
 def apply_publication_style(
     graph_name: str,
     x_label: str = "",
@@ -833,6 +836,7 @@ def set_graph_font(
 
 
 @mcp.tool()
+@read_sources_once()
 def set_legend(
     graph_name: str,
     visible: bool = True,
