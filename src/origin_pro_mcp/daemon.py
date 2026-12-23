@@ -431,7 +431,8 @@ class Session:
         return True
 
     def _note_window_closed(self) -> None:
-        """The user closed the released Origin: tell the agent on its next
+        """The released Origin is gone: the user closed it, or it held an empty
+        project (Origin 2018 then exits by itself once released). Tell the agent on its next
         successful call. ``get_origin`` launches a new one when needed."""
         self._released = None
         path = get_remembered_project_path()
@@ -441,7 +442,8 @@ class Session:
                  "Its project had never been saved from this session, so a tool "
                  "that needs Origin starts with an empty project.")
         self._release_notice = (
-            f"[origin-mcp] The user closed this session's Origin window. {state}")
+            "[origin-mcp] This session's Origin was closed since the last call, "
+            f"by the user or, if its project was empty, by itself. {state}")
 
     def _reconnect_released(self) -> None:
         """Undo :meth:`_release_when_idle` before anything uses Origin.

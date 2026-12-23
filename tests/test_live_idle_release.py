@@ -49,9 +49,9 @@ def _press_x(pid):
         win32gui.PostMessage(h, WM_SYSCOMMAND, SC_CLOSE, 0)
 
 
-def _call(s, name):
+def _call(s, name, **kwargs):
     box, done = {}, threading.Event()
-    s.submit("r", name, {}, lambda m: (box.update(m), done.set()))
+    s.submit("r", name, kwargs, lambda m: (box.update(m), done.set()))
     assert done.wait(60), f"{name} did not answer"
     return box
 
@@ -76,7 +76,7 @@ def make():
         s = d.Session(
             f"live{len(sessions)}", factory,
             {"fill": fill,
-             "clean": lambda: oc.get_origin().Execute("doc -s;"),
+             "save": lambda path: oc.get_origin().Save(path),
              "books": lambda: ",".join(oc.workbook_names())},
             d._real_origin_get_pid,
             dialog_watchdog_factory=d._make_dialog_watchdog,
@@ -120,11 +120,36 @@ def test_idle_release_reconnect_then_close_with_save_prompt(make):
     assert r["ok"] and s.pid != pid and "closed" in r["notice"]
 
 
-@pytest.mark.parametrize("unsaved", [False, True])
-def test_pressing_x_twice_closes_while_connected(make, unsaved):
+def test_idle_release_keeps_a_saved_project_open(make, tmp_path):
+    s = make(idle=6)
+    pid = s.pid
+    assert _call(s, "fill")["ok"]
+    assert _call(s, "save", path=str(tmp_path / "live.opju"))["ok"]
+    assert (tmp_path / "live.opju").exists()
+    _until(lambda: s._released, 30, "idle release")
+    time.sleep(20)
+    assert _running(pid)
+    r = _call(s, "books")
+    assert r["ok"] and "LiveBook" in r["result"] and s.pid == pid
+
+
+def test_empty_origin_closes_after_one_x(make):
     s = make(idle=0)
     pid = s.pid
-    assert _call(s, "fill" if unsaved else "clean")["ok"]
+    _press_x(pid)
+    _until(lambda: not _running(pid), 40, "exit after X")
+    r = _call(s, "books")
+    assert r["ok"] and s.pid != pid and "closed" in r["notice"]
+
+
+@pytest.mark.parametrize("unsaved", [False, True])
+def test_pressing_x_twice_closes_while_connected(make, unsaved, tmp_path):
+    s = make(idle=0)
+    pid = s.pid
+    assert _call(s, "fill")["ok"]
+    if not unsaved:
+        assert _call(s, "save", path=str(tmp_path / "live.opju"))["ok"]
+        assert (tmp_path / "live.opju").exists()
     t0 = time.monotonic()
     _press_x(pid)
     _until(lambda: s._released, 15, "release after the first X")
@@ -141,6 +166,9 @@ def test_pressing_x_twice_closes_while_connected(make, unsaved):
         time.sleep(5)                       # nobody may dismiss it for the user
         assert d._find_origin_dialogs(pid) == prompt
         win32gui.PostMessage(prompt[0], WM_COMMAND, IDNO, 0)
+    else:
+        time.sleep(3)
+        print("dialogs:", [d._window_text(h) for h in d._find_origin_dialogs(pid)])
     _until(lambda: not _running(pid), 30, "exit after the second X")
 
 
