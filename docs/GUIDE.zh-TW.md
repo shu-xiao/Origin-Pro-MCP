@@ -229,6 +229,7 @@ uvx --refresh --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/hea
 - **結束時的處理**：空白的 Origin 會自動關閉，有內容的會保留。
 - **新工具與改進**：新增 `close_origin`；讀大型工作表可以分頁；工作表名稱可以有空格。
 - **存檔保護**：每次工作階段第一次覆寫檔案前，會把舊版留成 `<檔名>.bak`。
+- **檔案占用提醒**：開檔時如果檔案被別的程式鎖住（包括你自己開的 Origin 視窗），會警告是哪個程式。請關掉那個視窗再重新載入，或另存新檔。存檔失敗時也會說明原因。
 - **可以限制寫入的資料夾**（`ORIGIN_PRO_MCP_ALLOWED_ROOTS`）。
 
 PyPI 上的 `origin-pro-mcp` 是**原版**，不包含這些修改。
