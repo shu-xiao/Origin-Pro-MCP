@@ -120,17 +120,27 @@ def test_idle_release_reconnect_then_close_with_save_prompt(make):
     assert r["ok"] and s.pid != pid and "closed" in r["notice"]
 
 
-def test_pressing_x_twice_closes_while_connected(make):
+@pytest.mark.parametrize("unsaved", [False, True])
+def test_pressing_x_twice_closes_while_connected(make, unsaved):
     s = make(idle=0)
     pid = s.pid
-    assert _call(s, "clean")["ok"]
+    assert _call(s, "fill" if unsaved else "clean")["ok"]
     t0 = time.monotonic()
     _press_x(pid)
     _until(lambda: s._released, 15, "release after the first X")
     print(f"released {time.monotonic() - t0:.1f} s after the first X")
-    time.sleep(1)
+    time.sleep(5)                           # the first X must not close it
     assert _running(pid) and not d._find_origin_dialogs(pid)
     _press_x(pid)
+    if unsaved:
+        import win32gui
+
+        _until(lambda: d._find_origin_dialogs(pid), 20, "save prompt")
+        prompt = d._find_origin_dialogs(pid)
+        print("save prompt:", [d._window_text(h) for h in prompt])
+        time.sleep(5)                       # nobody may dismiss it for the user
+        assert d._find_origin_dialogs(pid) == prompt
+        win32gui.PostMessage(prompt[0], WM_COMMAND, IDNO, 0)
     _until(lambda: not _running(pid), 30, "exit after the second X")
 
 
@@ -141,6 +151,8 @@ def test_reconnect_with_another_session_open_never_uses_the_wrong_one(make):
     _press_x(pid)
     _until(lambda: s._released, 15, "release after X")
     s._exit_wait = 1.0
+    time.sleep(2)
+    print("dialogs:", [d._window_text(h) for h in d._find_origin_dialogs(pid)])
     r = _call(s, "books")
     print("reconnect beside another session:", r["ok"], r["error"] or r["result"])
     if r["ok"]:
