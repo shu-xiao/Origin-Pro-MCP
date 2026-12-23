@@ -11,6 +11,20 @@ def test_export_worksheet_bad_delimiter(fake_origin):
         export_worksheet("Book1", "Sheet1", "/tmp/x.csv", delimiter="::")
 
 
+def test_import_accepts_the_same_delimiters_as_export(fake_origin, tmp_path):
+    # import_data refused the word "tab" that export_worksheet asks for.
+    from origin_pro_mcp.tools.worksheet import _EXPORT_DELIMITERS, import_data
+
+    path = tmp_path / "data.txt"
+    path.write_text("1\t2\n", encoding="utf-8")
+    sent = {}
+    for delimiter in _EXPORT_DELIMITERS:
+        fake_origin.executed.clear()
+        import_data(str(path), format="csv", delimiter=delimiter)
+        sent[delimiter] = next(s for s in fake_origin.executed if s.startswith("impasc"))
+    assert sent["tab"] == sent["\t"] != sent[","]
+
+
 def test_export_worksheet_unknown_sheet(fake_origin):
     from origin_pro_mcp.tools.worksheet import export_worksheet
 
