@@ -12,7 +12,7 @@ You do not need to know how to program. Setup takes three steps.
 
 This project exists because of **[youngminsw](https://github.com/youngminsw)**, who designed and wrote [Origin-Pro-MCP](https://github.com/youngminsw/Origin-Pro-MCP) and shared it under the MIT license. The core of this server is their work. Thank you!
 
-This repository is a fork that adds Origin 2018 support and other changes ([full list](#what-this-fork-changes)). If the project helps you, please give the [original repository](https://github.com/youngminsw/Origin-Pro-MCP) a star. If something in this fork breaks, please do not report it to the original author: the cause may be a change made here.
+This repository is a fork that adds Origin 2018 support and other changes ([full list](#what-this-fork-changes)). If the project helps you, please give the [original repository](https://github.com/youngminsw/Origin-Pro-MCP) a star. If something in this fork breaks, please [open an issue here](https://github.com/shu-xiao/Origin-Pro-MCP/issues) instead of contacting the original author: the cause may be a change made here.
 
 ## Before you start
 

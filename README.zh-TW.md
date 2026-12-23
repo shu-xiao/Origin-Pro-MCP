@@ -12,7 +12,7 @@
 
 這個專案能存在，要感謝 **[youngminsw](https://github.com/youngminsw)**。[Origin-Pro-MCP](https://github.com/youngminsw/Origin-Pro-MCP) 由這位作者設計、撰寫，並以 MIT 授權公開分享，這個伺服器的核心都是作者的成果。謝謝！
 
-這裡是衍生版本（fork），加上了 Origin 2018 支援和其他修改（[完整清單](#這個版本改了什麼)）。如果這個專案對你有幫助，請到[原專案](https://github.com/youngminsw/Origin-Pro-MCP)按一顆星星。如果是這個版本出問題，請不要回報給原作者，因為原因可能是這裡的修改。
+這裡是衍生版本（fork），加上了 Origin 2018 支援和其他修改（[完整清單](#這個版本改了什麼)）。如果這個專案對你有幫助，請到[原專案](https://github.com/youngminsw/Origin-Pro-MCP)按一顆星星。如果是這個版本出問題，請[在這裡開 issue 回報](https://github.com/shu-xiao/Origin-Pro-MCP/issues)，不要回報給原作者，因為原因可能是這裡的修改。
 
 ## 開始之前
 
