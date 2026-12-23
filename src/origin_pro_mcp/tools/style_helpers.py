@@ -363,8 +363,9 @@ _LEGEND_LINE_RE = re.compile(r"\s*\\l\((\d+(?:\.\d+)?)\)\s*(.*)", re.IGNORECASE)
 
 
 def _legend_lines(graph_name: str) -> list:
-    """[(plot number as text, text)] of the legend, [] if it can't be read."""
-    if not execute_labtalk(f"win -a {graph_name};"):
+    """[(plot number as text, text)] of the legend, [] if it can't be read.
+    Leaves the first layer active: ``legend`` is the active layer's legend."""
+    if not execute_labtalk(f"win -a {graph_name}; page.active = 1;"):
         return []
     set_lt_str("_opm_lg$", "")
     if not execute_labtalk("_opm_lg$ = legend.text$;"):
@@ -381,8 +382,14 @@ def _legend_plot_name(names: list, number: str):
     return names[int(index) - 1]
 
 
+# Key prefix, before the plot number, for a legend line of a plot in another
+# layer. No plot name starts with it.
+_OTHER_LAYER = "@"
+
+
 def read_legend_texts(graph_name: str) -> dict:
-    """{plot name: legend text} for the texts that are not Origin's default.
+    """{plot name: legend text} for the texts that are not Origin's default,
+    and {"@m.n": text} for each line that stands for a plot in another layer.
 
     Origin drops them when a plot is added or removed. Read them before that,
     then hand them to ``rebuild_legend``."""
@@ -390,7 +397,9 @@ def read_legend_texts(graph_name: str) -> dict:
     kept = {}
     for number, text in _legend_lines(graph_name):
         name = _legend_plot_name(names, number)
-        if name is not None and text != f"%({number})":
+        if name is None:
+            kept[_OTHER_LAYER + number] = text  # `legend -r` leaves it out
+        elif text != f"%({number})":
             # "%(#" stands for the plot's own number, which can change.
             kept[name] = text.replace(f"%({number}", "%(#")
     return kept
@@ -404,14 +413,19 @@ def rebuild_legend(
     """Rebuild the legend and write its texts into the legend itself, so that
     the columns' Long Names stay as they are.
 
-    Each line gets, in this order: its text from ``entries`` (one per data plot
-    of the first layer), its text from ``kept`` (see ``read_legend_texts``), or
-    the column's Long Name, in bold if ``bold`` or if all kept texts are.
+    Each line gets, in this order: its text from ``entries`` (one per data plot,
+    the first layer first), its text from ``kept`` (see ``read_legend_texts``), or
+    the column's Long Name, in bold if ``bold`` or if all kept texts are. The
+    lines ``kept`` holds for other layers follow, so a graph with a right axis
+    has one legend.
     Returns False when Origin did not take the texts."""
     safe_graph_name = labtalk_name(graph_name, "graph_name")
     kept, entries = kept or {}, list(entries or [])
-    bold = bold or bool(kept) and all(t.startswith("\\b(") for t in kept.values())
-    execute_labtalk(f"win -a {safe_graph_name}; legend -r;")
+    own = [t for key, t in kept.items() if not key.startswith(_OTHER_LAYER)]
+    bold = bold or bool(own) and all(t.startswith("\\b(") for t in own)
+    # With a right axis its layer may be active, and the rebuild would then
+    # make a second legend there.
+    execute_labtalk(f"win -a {safe_graph_name}; page.active = 1; legend -r;")
     if not (kept or entries or bold):
         return True
     time.sleep(0.3)
@@ -419,13 +433,17 @@ def rebuild_legend(
     names = [p["name"] for p in infos]
     numbers = [number for number, _text in _legend_lines(safe_graph_name)] or [
         str(n) for n, p in enumerate(infos, 1) if not p["is_error"]]
+    numbers += [key[1:] for key in kept
+                if key.startswith(_OTHER_LAYER) and key[1:] not in numbers]
     lines = []
     for number in numbers:
         name = _legend_plot_name(names, number)
-        if name is not None and entries:
+        if entries:
             text = literal_percent(entries.pop(0))
         elif name in kept:
             text = kept[name].replace("%(#", f"%({number}")
+        elif kept.get(_OTHER_LAYER + number, f"%({number})") != f"%({number})":
+            text = kept[_OTHER_LAYER + number]
         else:
             text = f"%({number})"
             col = find_plot_column(name) if name else None
@@ -445,7 +463,8 @@ def set_legend_entries(graph_name: str, entries: list) -> None:
     for entry in entries:
         validate_text_escapes(entry, "legend entry")
         labtalk_string(entry, "legend entry")
-    if not rebuild_legend(graph_name, entries=entries, bold=True):
+    kept = read_legend_texts(labtalk_name(graph_name, "graph_name"))
+    if not rebuild_legend(graph_name, kept, entries, bold=True):
         msg = (f"Origin did not accept the legend entries on {graph_name}. "
                "The legend shows the columns' Long Names instead.")
         raise ValueError(msg)
@@ -494,6 +513,15 @@ def _place_legend(graph_name: str, position: str) -> None:
     else:
         cy = values["y_from"] + pad * y_range + values["dy"] / 2
     execute_labtalk(f"legend.x = {cx}; legend.y = {cy};")
+
+
+def keep_legend_in_frame(graph_name: str) -> None:
+    """Place the legend anew if its box now reaches below the X axis, as it does
+    when new lines are added at the bottom. One beside the plot stays."""
+    values = _read_legend_geometry(graph_name)
+    if (values is not None and values["x_from"] <= values["cx"] <= values["x_to"]
+            and values["cy"] - values["dy"] / 2 < values["y_from"]):
+        place_legend_avoiding_data(graph_name)
 
 
 def position_legend(graph_name: str, position: str) -> None:
@@ -575,31 +603,40 @@ _EDGE_MARGIN = 0.04
 
 
 @read_sources_once()
-def error_bar_ends(graph_name: str) -> list:
-    """Y values at both ends of every Y error bar. An error plot follows the
+def _error_bars(graph_name: str) -> list:
+    """(x or None, low, high) of every Y error bar. An error plot follows the
     data plot it belongs to. Best-effort, like ``_collect_xy``."""
     o = get_origin()
-    ends, y_source = [], None
+    bars, y_source = [], None
     for info in get_plot_info(graph_name):
         book, _, short = info["name"].rpartition("_")
         found = _find_source_column(o, book, short) if book else None
-        source = (f"[{book}]{found[0]}", found[1]) if found else None
+        source = (f"[{book}]{found[0]}", found[1], found[2]) if found else None
         if not info["is_error"]:
             y_source = source
             continue
         if source is None or y_source is None or source[0] != y_source[0]:
             continue
-        target, err_idx = source
+        target, err_idx = source[:2]
+        _target, y_idx, x_idx = y_source
         data = _read_once(("data", target), lambda: o.GetWorksheet(target))
         if not isinstance(data, (list, tuple)):
             continue
         for row in data:
-            if max(err_idx, y_source[1]) >= len(row):
+            if max(err_idx, y_idx) >= len(row):
                 continue
-            y, err = _cell_number(row[y_source[1]]), _cell_number(row[err_idx])
+            y, err = _cell_number(row[y_idx]), _cell_number(row[err_idx])
             if y is not None and err is not None:
-                ends += [y - abs(err), y + abs(err)]
-    return ends
+                x = None
+                if x_idx is not None and x_idx < len(row):
+                    x = _cell_number(row[x_idx])
+                bars.append((x, y - abs(err), y + abs(err)))
+    return bars
+
+
+def error_bar_ends(graph_name: str) -> list:
+    """Y values at both ends of every Y error bar."""
+    return [end for _x, low, high in _error_bars(graph_name) for end in (low, high)]
 
 
 def edge_margin(graph_name: str) -> float:
@@ -659,12 +696,16 @@ def choose_legend_corner_overlap(
     points = [(x, y) for x, y in zip(xs, ys) if x is not None]
     if not points:
         return fallback, 0
+    bars = _error_bars(graph_name)
     corners = ["top-right", "top-left", "bottom-right", "bottom-left"]
     counts = {}
     for corner in corners:
         rx0, rx1, ry0, ry1 = _corner_rect(values, corner)
         counts[corner] = sum(
             1 for x, y in points if rx0 <= x <= rx1 and ry0 <= y <= ry1
+        ) + sum(
+            1 for x, low, high in bars
+            if x is not None and rx0 <= x <= rx1 and low <= ry1 and high >= ry0
         )
     fewest = min(counts.values())
     order = ([preferred] if preferred else []) + corners

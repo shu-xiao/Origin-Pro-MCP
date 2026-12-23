@@ -790,3 +790,49 @@ def test_refused_legend_entries_are_reported(fake_origin):
     fake_origin.execute_results["legend.text$ ="] = False
     with pytest.raises(ValueError, match="did not accept the legend entries"):
         set_legend("Graph1", entries="One")
+
+
+def test_second_y_axis_joins_the_one_legend(fake_origin):
+    """The right-axis curve got a second legend, labelled with the text of the
+    first curve (Origin 2018)."""
+    from origin_pro_mcp.tools.graph import add_second_y_axis
+    from origin_pro_mcp.tools.style import apply_publication_style, set_legend
+
+    _three_curves(fake_origin)
+    set_legend("Graph1", entries="One,Two,Three")
+    fake_origin.lt_vars["page.nlayers"] = 2.0
+    add_second_y_axis("Graph1", "Book1", "Sheet1", 1, 2)
+    with_right_axis = ["\\l(1) \\b(One)", "\\l(3) \\b(Two)", "\\l(4) \\b(Three)",
+                       "\\l(2.1) \\b(%(2.1))"]
+    assert fake_origin.legend_text.split("\r\n") == with_right_axis
+    rebuilds = [s for s in fake_origin.executed if "legend -r" in s]
+    assert all("page.active = 1; legend -r" in s for s in rebuilds)
+    apply_publication_style("Graph1")
+    assert fake_origin.legend_text.split("\r\n") == with_right_axis
+    set_legend("Graph1", entries="A,B,C,Right")
+    assert fake_origin.legend_text.endswith("\\l(4) \\b(C)\r\n\\l(2.1) \\b(Right)")
+
+
+def test_legend_corner_avoids_error_bars(fake_origin, monkeypatch):
+    from origin_pro_mcp.tools import style_helpers
+
+    _error_sheet(fake_origin)
+    monkeypatch.setattr(style_helpers, "_read_legend_geometry", lambda g: {
+        "x_from": 0.8, "x_to": 5.2, "y_from": 0.0, "y_to": 19.0,
+        "dx": 1.0, "dy": 2.0, "cx": 3.0, "cy": 9.0})
+    # The point at (5, 15) is clear of the top right box; its bar, to 18, is not.
+    assert style_helpers.choose_legend_corner_overlap("Graph1", "top-right") == ("top-left", 0)
+
+
+@pytest.mark.parametrize("center, moved", [((3.0, 0.5), True), ((3.0, 9.0), False),
+                                           ((6.0, 0.5), False)])
+def test_legend_that_grew_below_the_frame_is_placed_again(monkeypatch, center, moved):
+    from origin_pro_mcp.tools import style_helpers
+
+    monkeypatch.setattr(style_helpers, "_read_legend_geometry", lambda g: {
+        "x_from": 0.0, "x_to": 5.0, "y_from": 0.0, "y_to": 19.0,
+        "dx": 1.0, "dy": 2.0, "cx": center[0], "cy": center[1]})
+    placed = []
+    monkeypatch.setattr(style_helpers, "place_legend_avoiding_data", placed.append)
+    style_helpers.keep_legend_in_frame("Graph1")
+    assert placed == (["Graph1"] if moved else [])

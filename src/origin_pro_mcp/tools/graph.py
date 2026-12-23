@@ -29,6 +29,7 @@ from .style_helpers import (
     acquire_graph_layer,
     get_plot_info,
     graph_layer_execute,
+    keep_legend_in_frame,
     read_layer_value,
     read_legend_texts,
     rebuild_legend,
@@ -323,6 +324,7 @@ def add_plot_to_graph(
     settle_new_plots(safe_graph_name, expected_min_plots=prior_count + 1)
     if legend_texts:  # Origin dropped them when the plot was added
         rebuild_legend(safe_graph_name, legend_texts)
+        keep_legend_in_frame(safe_graph_name)
     return f"Added {safe_plot_type} plot to {safe_graph_name}"
 
 @mcp.tool()
@@ -482,6 +484,8 @@ def set_error_bars(
         f"set __mcp_er {flag} __mcp_yr;"
     )
     rebuild_legend(safe_graph, legend_texts)
+    if legend_texts:
+        keep_legend_in_frame(safe_graph)
 
     # 6. VERIFY the attach took. The single reliable signal (live-probed) is the
     #    error column's designation sticking; for Y the error plot also drops out
@@ -902,10 +906,12 @@ def add_second_y_axis(
 
     from .style_helpers import place_legend_avoiding_data
 
+    legend_texts[f"@{layer}.1"] = f"%({layer}.1)"
     rebuild_legend(safe_graph, legend_texts)
     execute_labtalk("legend.background = 0;")
     time.sleep(0.3)
     placement = place_legend_avoiding_data(safe_graph)
+    execute_labtalk(f"page.active={layer};")
     msg += f"; legend rebuilt borderless, placed {placement}"
     return msg
 
