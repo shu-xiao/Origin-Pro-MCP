@@ -46,7 +46,7 @@ uvx --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zi
 | 你用的程式 | 做法 |
 | :--- | :--- |
 | Claude Desktop | [貼上設定](#貼上設定) |
-| Claude Code、Codex CLI、Gemini CLI | [執行一行指令](#執行一行指令) |
+| Claude Code、Codex CLI、Gemini CLI、OpenCode | [執行一行指令](#執行一行指令) |
 | Claude，而且想在每台登入的電腦上都能用 | [安裝 Claude 外掛](#安裝-claude-外掛) |
 | ChatGPT 桌面版、IDE 裡的 Codex、VS Code（GitHub Copilot） | [填寫表單](#填寫表單) |
 | Google Antigravity、Grok Build（原 Cursor）、Devin Desktop（原 Windsurf）、Cline、LM Studio | [貼上設定](#貼上設定) |
@@ -113,6 +113,14 @@ codex mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origi
 gemini mcp add --scope user origin-pro uvx -- --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
 ```
 
+[OpenCode](https://opencode.ai/docs/mcp-servers/)（第 2 版請在 `--` 前面加上 `--global`，才能在每個專案使用）：
+
+```bat
+opencode mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+```
+
+Gemini CLI 從 2026 年 6 月 18 日起[不再支援](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)個人 Google 帳號（免費、AI Pro、AI Ultra），請改用 Antigravity。公司授權或付費 API 金鑰仍可使用。
+
 然後開一個新的對話。用 Codex 的話，還要[延長等待時間](#延長-codex-和-chatgpt-桌面版的等待時間)。
 
 ### 填寫表單
@@ -157,6 +165,8 @@ tool_timeout_sec = 300
 
 - **指令（command）：** `uvx`
 - **參數（arguments）：** `--quiet`、`--from`、`https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip`、`origin-pro-mcp`
+
+**Kiro** 有安裝按鈕，請先做完步驟 1 和步驟 2：[![安裝到 Kiro](https://img.shields.io/badge/安裝到_Kiro-7C3AED?style=for-the-badge)](https://kiro.dev/launch/mcp/add?name=origin-pro&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--quiet%22%2C%22--from%22%2C%22https%3A%2F%2Fgithub.com%2Fshu-xiao%2FOrigin-Pro-MCP%2Farchive%2Frefs%2Fheads%2Fmain.zip%22%2C%22origin-pro-mcp%22%5D%7D)
 
 ### 網頁版和手機版
 
