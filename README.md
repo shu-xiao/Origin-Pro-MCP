@@ -322,7 +322,7 @@ used to be many single-purpose ones.
 | Tool | Description |
 |------|-------------|
 | `new_project` | Create new empty Origin project |
-| `save_project` | Save project to .opju file |
+| `save_project` | Save to a given .opju path, or without a path over the project's own file; the first overwrite in a session keeps the previous file as `<file>.bak` |
 | `load_project` | Open existing .opj/.opju file |
 | `export_all_graphs` | Export every graph in the project to image files |
 | `save_graph_template` | Save a graph as a reusable .otpu/.otp template |

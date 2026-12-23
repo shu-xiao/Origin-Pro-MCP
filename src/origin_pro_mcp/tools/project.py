@@ -1,5 +1,6 @@
 import os
 import shutil
+import threading
 
 from ..app import mcp
 from ..origin_connection import (
@@ -7,6 +8,7 @@ from ..origin_connection import (
     check_project_collision,
     execute_labtalk,
     get_origin,
+    get_remembered_project_path,
     graph_names,
     remember_project_path,
     require_graph,
@@ -30,17 +32,118 @@ def _project_page_count(o) -> int:
         return -1
 
 
+_backup_state = threading.local()
+
+
+def _backed_up_this_session() -> set:
+    done = getattr(_backup_state, "paths", None)
+    if done is None:
+        done = _backup_state.paths = set()
+    return done
+
+
 def _backup_existing(path: str):
     """Copy an existing non-empty project file to ``<path>.bak`` before it may be
-    overwritten (N5 safety net). Returns the backup path, or None."""
+    overwritten (N5 safety net). Returns the backup path, or None.
+
+    A file is backed up at most ONCE per session (daemon worker thread): the
+    first load/save keeps the file as it was before this session touched it.
+    Later saves in the same session keep that backup instead of overwriting it
+    with an already-edited copy (which used to destroy the only original when a
+    load was followed by two saves)."""
+    bak = path + ".bak"
+    key = os.path.normcase(os.path.abspath(path))
+    done = _backed_up_this_session()
+    if key in done:
+        return bak if os.path.isfile(bak) else None
     try:
         if os.path.isfile(path) and os.path.getsize(path) > 0:
-            bak = path + ".bak"
             shutil.copy2(path, bak)
+            done.add(key)
             return bak
     except OSError:
         pass
     return None
+
+
+def _forget_backups() -> None:
+    """A new project starts a new backup cycle (used by new_project/tests)."""
+    _backed_up_this_session().clear()
+
+
+def _in_place_target(o):
+    """Full path of the OPEN project's own file, or None if it has none.
+
+    ``Save("")`` is unreliable for this: on Origin 2020 it does not save, and on
+    Origin 2018 it saves but returns False ("no file location"). Saving to the
+    explicit full path is still in place (no rename), so use that.
+
+    Origin's own ``%X`` (folder) and ``%G`` (name) decide which file that is.
+    The path remembered from the last load/save goes stale when the user or a
+    LabTalk script opens another project, and saving there would overwrite the
+    first project with the second. It only supplies the extension, which
+    ``%G`` lacks, or stands in when Origin reports nothing."""
+    remembered = get_remembered_project_path()
+    try:
+        folder, name = o.LTStr("%X"), o.LTStr("%G")
+    except Exception:
+        folder = name = ""
+    if not (folder and name):
+        return remembered if remembered and os.path.isfile(remembered) else None
+
+    def key(path):
+        return os.path.normcase(os.path.abspath(path))
+
+    found = [path for path in (os.path.join(folder, name + ext) for ext in (".opju", ".opj"))
+             if os.path.isfile(path)]
+    if remembered and key(remembered) in map(key, found):
+        return remembered
+    # Both study.opju and study.opj exist: do not guess which one is open.
+    return found[0] if len(found) == 1 else None
+
+
+def _file_stamp(path: str):
+    """(mtime, size) of a file, or None if it does not exist.
+
+    The size is part of the stamp because Windows advances a file's mtime in
+    system-timer steps (often ~15 ms): two writes within one step can leave
+    the mtime unchanged, and the mtime alone would then report a real save
+    as "nothing written"."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _save_and_confirm(o, path: str) -> bool:
+    """``o.Save(path)``, trusting the file over the return value: Origin 2018
+    can return False even though it wrote the file."""
+    before = _file_stamp(path)
+    if o.Save(path):
+        return True
+    after = _file_stamp(path)
+    return after is not None and after != before
+
+
+def _save_in_place(o):
+    """Save the open project over its own file. Returns ``(path, backup)``.
+
+    Raises ValueError when the project has no file yet or Origin reports a
+    failure that the file on disk confirms."""
+    path = _in_place_target(o)
+    if path is None:
+        msg = ("Origin could not save: the project has no file location yet, or "
+               "it cannot be determined. Pass file_path to save_project.")
+        raise ValueError(msg)
+    bak = _backup_existing(path)
+    if not _save_and_confirm(o, path):
+        msg = f"Origin could not save the project to {path}."
+        if bak:
+            msg += f" A backup is kept at {bak}."
+        raise ValueError(msg)
+    remember_project_path(path)
+    return path, bak
 
 @mcp.tool()
 def new_project() -> str:
@@ -48,19 +151,28 @@ def new_project() -> str:
     o = get_origin()
     o.NewProject()
     remember_project_path(None)  # a fresh project has no on-disk path to recover
+    _forget_backups()
     return "New project created"
 
 @mcp.tool()
 def save_project(file_path: str = "") -> str:
     """Save the current Origin project.
 
+    With ``file_path``, saves to that path. Without it, saves over the
+    project's own file (the path it was loaded from or last saved to), and
+    fails if the project has never been saved. The first time a session
+    overwrites an existing file, the file as it was is copied to
+    ``<file>.bak``; later saves in the same session keep that backup.
+    Refuses to save an empty project (no workbooks, graphs, or matrices) over
+    a real one.
+
     Args:
-        file_path: Output path for the .opju file (Windows or WSL style).
+        file_path: Output path for the .opj/.opju file (Windows or WSL style).
                    ".opju" is appended when no extension is given.
-                   If empty, saves to the project's current location.
+                   If empty, saves over the project's current file.
 
     Returns:
-        Save confirmation with path
+        "Project saved to: <path>", plus the backup path when one exists.
     """
     o = get_origin()
     if file_path:
@@ -86,7 +198,7 @@ def save_project(file_path: str = "") -> str:
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
         bak = _backup_existing(path)  # safety net before overwriting
-        if not o.Save(path):
+        if not _save_and_confirm(o, path):
             msg = f"Origin could not save the project to {path}."
             if bak:
                 msg += f" A pre-save backup was kept at {bak}."
@@ -101,13 +213,8 @@ def save_project(file_path: str = "") -> str:
             "file_path if you really mean to save an empty project elsewhere."
         )
         raise ValueError(msg)
-    if not o.Save(""):
-        msg = (
-            "Origin could not save: the project has no file location yet. "
-            "Pass file_path to save it somewhere."
-        )
-        raise ValueError(msg)
-    return "Project saved"
+    path, bak = _save_in_place(o)
+    return f"Project saved to: {path}" + (f" (backup: {bak})" if bak else "")
 
 @mcp.tool()
 def load_project(file_path: str) -> str:
