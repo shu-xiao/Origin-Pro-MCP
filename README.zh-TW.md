@@ -12,13 +12,24 @@
 
 1. **[下載 origin-pro.mcpb](https://github.com/shu-xiao/Origin-Pro-MCP/raw/main/install/origin-pro.mcpb)**
 2. 在 Claude 打開 **Settings > Extensions**，把檔案拖進去。
-3. 按 **Install**。
+3. 按 **Install**，這樣就完成了，下面的步驟都不用做。
 
 ## 其他 AI 程式
 
-**先做一次（每台電腦一次）：** 打開 **[setup.cmd](https://github.com/shu-xiao/Origin-Pro-MCP/blob/main/install/setup.cmd)**，按檔案右上角的下載圖示，再按兩下下載好的檔案。它會安裝 [uv](https://docs.astral.sh/uv/)，也就是用來執行這個伺服器的免費工具。如果 Windows 跳出警告，請確認檔案是從這一頁下載的，再選**執行**（或**其他資訊 > 仍要執行**）。
+### 1. 準備電腦（只要做一次）
 
-**再按你用的程式的按鈕**，然後在程式裡確認：
+`setup.cmd` 是一個小安裝程式。它會安裝 [uv](https://docs.astral.sh/uv/)（AI 程式要靠這個免費工具來啟動這個伺服器），並下載伺服器。它不會安裝 Origin 或 AI 程式。
+
+1. **[下載 setup.zip](https://github.com/shu-xiao/Origin-Pro-MCP/raw/main/install/setup.zip)**，然後打開它。
+2. 對裡面的 **setup.cmd** 按兩下。如果 Windows 跳出警告，選**執行**（或**其他資訊 > 仍要執行**）。
+3. 會出現一個黑色視窗。等到顯示 **Done**（可能要幾分鐘），再按任意鍵關閉。
+4. 重新啟動你的 AI 程式。
+
+想先確認它會做什麼，可以[看腳本內容](install/setup.cmd)。
+
+### 2. 連接 AI 程式
+
+**按下你用的程式的按鈕**，然後在程式裡確認：
 
 | 程式 | |
 | :--- | :--- |
@@ -33,7 +44,7 @@
 uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
 ```
 
-**Claude Code 和 Cowork：** 打開 [claude.ai/customize/plugins](https://claude.ai/customize/plugins)，選 **Add > Add marketplace**，輸入 `shu-xiao/Origin-Pro-MCP`，再加入 **Origin Pro**。它會跟著你的 Claude 帳號到其他電腦。如果同一台電腦也裝了 Claude Desktop 的擴充功能，工具可能會出現兩次，留一種就好。
+**Claude Code 和 Cowork：** 做完步驟 1 後，打開 [claude.ai/customize/plugins](https://claude.ai/customize/plugins)，選 **Add > Add marketplace**，輸入 `shu-xiao/Origin-Pro-MCP`，再加入 **Origin Pro**。它會跟著你的 Claude 帳號到其他電腦。如果同一台電腦也裝了 Claude Desktop 的擴充功能，工具可能會出現兩次，留一種就好。
 
 **Gemini CLI、Antigravity、Devin Desktop（原 Windsurf）、Cline 或其他程式：** 請看[手動安裝說明](docs/GUIDE.zh-TW.md#步驟-3連接你的-ai-程式)。AI 網站和手機程式不能直接連接。
 
@@ -45,7 +56,7 @@ Origin 會自動打開，圖就會出現。重要的專案請先備份：AI 可�
 
 ## 更多
 
-- **更新：** 再執行一次 `setup.cmd`，然後重新開機。Claude 外掛只要打開 **Sync automatically** 就會自動更新。
+- **更新：** 再執行一次步驟 1 的 `setup.cmd`，然後重新開機。Claude 外掛只要打開 **Sync automatically** 就會自動更新。
 - **遇到問題：** 請看[常見問題](docs/GUIDE.zh-TW.md#常見問題)，或[在這裡開 issue](https://github.com/shu-xiao/Origin-Pro-MCP/issues)，不要回報給原作者。
 - **指令、設定、全部工具和運作方式：** [手動安裝與詳細說明](docs/GUIDE.zh-TW.md)。
 

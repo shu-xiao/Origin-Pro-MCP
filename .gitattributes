@@ -26,3 +26,4 @@ LICENSE text eol=lf
 # Downloaded straight from GitHub: cmd.exe needs CRLF.
 *.cmd -text
 *.mcpb binary
+*.zip binary

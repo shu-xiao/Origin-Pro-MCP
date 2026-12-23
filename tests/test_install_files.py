@@ -54,3 +54,6 @@ def test_setup_script_is_ascii_with_windows_line_endings():
     raw.decode("ascii")
     assert raw.count(b"\n") == raw.count(b"\r\n") > 0
     assert SOURCE.encode() in raw
+    with zipfile.ZipFile(ROOT / "install" / "setup.zip") as archive:
+        assert archive.namelist() == ["setup.cmd"]
+        assert archive.read("setup.cmd") == raw, "put the new setup.cmd in setup.zip"

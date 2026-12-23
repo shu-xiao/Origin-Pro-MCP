@@ -12,13 +12,24 @@ Tell your AI assistant what you want, and it plots, fits, and exports in **Origi
 
 1. **[Download origin-pro.mcpb](https://github.com/shu-xiao/Origin-Pro-MCP/raw/main/install/origin-pro.mcpb)**
 2. In Claude, open **Settings > Extensions** and drag the file onto the page.
-3. Click **Install**.
+3. Click **Install**. That is all; skip the rest of the setup.
 
 ## Other AI apps
 
-**First, once per computer:** open **[setup.cmd](https://github.com/shu-xiao/Origin-Pro-MCP/blob/main/install/setup.cmd)**, click the download icon at the top right of the file, and double-click the downloaded file. It installs [uv](https://docs.astral.sh/uv/), the free tool that runs this server. If Windows shows a warning, check that the file came from this page, then choose **Run** (or **More info > Run anyway**).
+### 1. Prepare your computer (only once)
 
-**Then click your app's button** and confirm in the app:
+`setup.cmd` is a small installer. It installs [uv](https://docs.astral.sh/uv/), a free tool that your AI app needs to start this server, and downloads the server. It does not install Origin or an AI app.
+
+1. **[Download setup.zip](https://github.com/shu-xiao/Origin-Pro-MCP/raw/main/install/setup.zip)** and open it.
+2. Double-click **setup.cmd** inside. If Windows shows a warning, choose **Run** (or **More info > Run anyway**).
+3. A black window appears. Wait until it says **Done**, which can take a few minutes, then press any key to close it.
+4. Restart your AI app.
+
+You can [read what the script does](install/setup.cmd) before running it.
+
+### 2. Connect your AI app
+
+**Click your app's button** and confirm in the app:
 
 | App | |
 | :--- | :--- |
@@ -33,7 +44,7 @@ Tell your AI assistant what you want, and it plots, fits, and exports in **Origi
 uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
 ```
 
-**Claude Code and Cowork:** open [claude.ai/customize/plugins](https://claude.ai/customize/plugins), choose **Add > Add marketplace**, enter `shu-xiao/Origin-Pro-MCP`, and add **Origin Pro**. It follows your Claude account to other computers. If you also use the Claude Desktop extension on the same computer, tools may appear twice, so keep only one.
+**Claude Code and Cowork:** after step 1, open [claude.ai/customize/plugins](https://claude.ai/customize/plugins), choose **Add > Add marketplace**, enter `shu-xiao/Origin-Pro-MCP`, and add **Origin Pro**. It follows your Claude account to other computers. If you also use the Claude Desktop extension on the same computer, tools may appear twice, so keep only one.
 
 **Gemini CLI, Antigravity, Devin Desktop (formerly Windsurf), Cline, or another app:** see the [manual setup guide](docs/GUIDE.md#step-3-connect-your-ai-app). AI websites and phone apps cannot connect directly.
 
@@ -45,7 +56,7 @@ Origin opens and the graph appears. Keep a copy of important projects: the AI ca
 
 ## More
 
-- **Update:** run `setup.cmd` again, then restart your computer. The Claude plugin updates itself if you turn on **Sync automatically**.
+- **Update:** run `setup.cmd` from step 1 again, then restart your computer. The Claude plugin updates itself if you turn on **Sync automatically**.
 - **Something is wrong:** [common problems](docs/GUIDE.md#common-problems), or [open an issue](https://github.com/shu-xiao/Origin-Pro-MCP/issues) here rather than contacting the original author.
 - **Commands, settings, all tools, and how it works:** [manual setup and reference](docs/GUIDE.md).
 
