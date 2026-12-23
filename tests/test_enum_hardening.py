@@ -1,6 +1,8 @@
 """Enumeration hardening: the shared name helpers isolate corrupt entries, and
 the plot source-column finder prefers the crash-safe LabTalk sheet enumeration
 over the deep all-pages/.Layers COM traversal."""
+import pytest
+
 from fakes import FakeOrigin, FakeBook, FakeSheet, FakeColumn, FakePages
 from origin_pro_mcp import origin_connection
 
@@ -79,3 +81,13 @@ def test_find_source_column_prefers_labtalk_path():
         assert x_idx == 0  # column A is the X column (col_type 3)
     finally:
         origin_connection.clear_session_origin()
+
+
+@pytest.mark.parametrize("name, x_index", [("Y1", 0), ("Y2", 2)])
+def test_find_source_column_uses_the_x_column_left_of_y(fake_origin, name, x_index):
+    from origin_pro_mcp.tools.style_helpers import _find_source_column
+
+    columns = [FakeColumn("X1", col_type=3), FakeColumn("Y1", col_type=0),
+               FakeColumn("X2", col_type=3), FakeColumn("Y2", col_type=0)]
+    fake_origin.books = [FakeBook("Book1", [FakeSheet("Sheet1", columns)])]
+    assert _find_source_column(fake_origin, "Book1", name)[2] == x_index
