@@ -206,13 +206,16 @@ def save_project(file_path: str = "") -> str:
     """
     o = get_origin()
     if file_path:
-        path = writable_path(file_path, "file_path")
+        path = windows_path(file_path, "file_path")
         ext = os.path.splitext(path)[1].lower()
         if not ext:
             path = f"{path}.opju"
         elif ext not in PROJECT_EXTENSIONS:
             msg = f"file_path must end in .opj or .opju, got '{ext}'."
             raise ValueError(msg)
+        # Check the FINAL path: an allowed folder "out" passes on its own, but
+        # with the extension it becomes "out.opju", a file next to that folder.
+        require_writable_path(path, "file_path")
         # N5 guard: NEVER let an empty project silently overwrite a real one.
         pages = _project_page_count(o)
         if (pages == 0 and os.path.isfile(path)
@@ -572,10 +575,11 @@ def save_graph_template(
     safe_graph = labtalk_name(graph_name, "graph_name")
     require_graph(safe_graph)
     activate_window(safe_graph, "graph_name")
-    path = writable_path(file_path, "file_path")
+    path = windows_path(file_path, "file_path")
     ext = ".otp" if old_format else ".otpu"
     root = os.path.splitext(path)[0]
-    path = root + ext
+    # Check the final path, as in save_project.
+    path = require_writable_path(root + ext, "file_path")
     out_dir = os.path.dirname(path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)

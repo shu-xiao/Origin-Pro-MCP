@@ -20,10 +20,20 @@ def _read(**kw):
     return json.loads(get_worksheet_data("Book1", "Sheet1", **kw))
 
 
-def test_default_page_is_200_rows(fake_origin):
-    assert GET_WORKSHEET_DEFAULT_MAX_ROWS == 200
+def test_default_reads_the_whole_sheet(fake_origin):
+    # Callers that predate paging must never be truncated silently.
+    assert GET_WORKSHEET_DEFAULT_MAX_ROWS == 0
     fake_origin.worksheet_data = _rows(450)
     out = _read()
+    assert out["columns"][0] == [float(i) for i in range(450)]
+    assert out["returned_rows"] == out["total_rows"] == 450
+    assert out["truncated"] is False
+    assert out["next_start_row"] is None
+
+
+def test_max_rows_returns_the_first_page(fake_origin):
+    fake_origin.worksheet_data = _rows(450)
+    out = _read(max_rows=200)
     assert out["total_rows"] == 450
     assert out["total_cols"] == 2
     assert out["start_row"] == 0
@@ -46,7 +56,7 @@ def test_start_row_and_max_rows_select_a_slice(fake_origin):
 
 def test_last_page_is_not_truncated(fake_origin):
     fake_origin.worksheet_data = _rows(450)
-    out = _read(start_row=400)
+    out = _read(start_row=400, max_rows=200)
     assert out["columns"][0] == [float(i) for i in range(400, 450)]
     assert out["returned_rows"] == 50
     assert out["truncated"] is False
