@@ -16,7 +16,9 @@ This phase (3b) is entirely COM-free. The daemon owns:
 """
 from __future__ import annotations
 
+import gc
 import json
+import ntpath
 import os
 import queue
 import secrets
@@ -31,7 +33,9 @@ from . import autosave as _autosave
 from .autosave import AutosavePolicy
 from .origin_connection import (
     clear_session_origin, get_origin, get_remembered_project_path,
+    mark_session_attached, park_session_origin,
     set_session_collision_reader, set_session_context_writer, set_session_origin,
+    set_session_release_hook,
 )
 from .transport import MAX_FRAME, Connection, FrameError, TcpServer
 
@@ -53,6 +57,53 @@ DISPATCH_KILL_GRACE_DEFAULT: float = 90.0  # seconds; env: ORIGIN_PRO_MCP_DISPAT
 # Proactive periodic autosave interval (seconds) for healthy, agent-isolated
 # sessions. 0 disables. env: ORIGIN_PRO_MCP_AUTOSAVE_INTERVAL
 AUTOSAVE_INTERVAL_DEFAULT: float = 300.0
+
+# Detach reap of an EMPTY Origin: how long to wait for Exit to take before the
+# PID force-kill fallback. This wait plus the 1 s post-kill check is kept below
+# the default reap grace (5 s), so the watchdog's stage-2 deadline is not what
+# ends the session.
+EMPTY_CLOSE_WAIT_DEFAULT: float = 3.5
+
+# Idle release: after this many seconds without a tool call, a session lets go
+# of its Origin's COM reference so the user can close the window with its X
+# button (Origin refuses to close while a COM client holds it). The next tool
+# call reconnects. 0 disables. env: ORIGIN_PRO_MCP_IDLE_RELEASE
+IDLE_RELEASE_DEFAULT: float = 120.0
+# LabTalk string that marks which Origin a released session must return to.
+_RELEASE_TOKEN_VAR = "_opm_release_tok$"
+
+
+def _idle_release_from_env() -> float:
+    """Seconds before the idle release; ``off``/``0`` disables it."""
+    raw = os.environ.get("ORIGIN_PRO_MCP_IDLE_RELEASE")
+    if raw is None:
+        return IDLE_RELEASE_DEFAULT
+    if raw.strip().lower() in ("", "off", "false", "no"):
+        return 0.0
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return IDLE_RELEASE_DEFAULT
+
+
+class ReconnectError(RuntimeError):
+    """A released Origin is still running but could not be reached again."""
+
+
+class OriginReconnector:
+    """How a session finds its released Origin again (injectable for tests).
+
+    ``connect(pid)`` returns a proxy to a running Origin (the caller verifies
+    which one it got), ``adopt(pid)`` / ``forget()`` keep the captured-PID
+    bookkeeping in step, and ``others(pid)`` says whether another Origin is
+    running, in which case the way back would be ambiguous.
+    """
+
+    def __init__(self, connect, others, adopt=None, forget=None):
+        self.connect = connect
+        self.others = others
+        self.adopt = adopt or (lambda pid: None)
+        self.forget = forget or (lambda: None)
 
 def _env_flag_on(name: str) -> bool:
     """True when env var ``name`` is explicitly set to a truthy on-value."""
@@ -158,13 +209,35 @@ class Session:
     _STOP = object()
     _REAP = object()
     _SNAPSHOT = object()
+    _USER_CLOSE = object()
 
     def __init__(self, session_id: str, origin_factory: OriginFactory,
                  registry: dict, get_pid: Optional[GetPid] = None,
                  autosave_policy: Optional[AutosavePolicy] = None,
-                 dialog_watchdog_factory: Optional[Callable[[int, Callable[[dict], None]], object]] = None):
+                 dialog_watchdog_factory: Optional[Callable[[int, Callable[[dict], None]], object]] = None,
+                 terminate_process: Optional[TerminateProcess] = None,
+                 process_running: Optional[Callable[[int], bool]] = None,
+                 empty_close_wait: float = EMPTY_CLOSE_WAIT_DEFAULT,
+                 idle_release_after: float = 0.0,
+                 reconnector: Optional[OriginReconnector] = None):
         self.session_id = session_id
+        # Idle release (see _release_when_idle). ``_released`` is set to
+        # (pid, token) while the session holds no reference to its Origin.
+        self._idle_release_after = idle_release_after
+        self._reconnector = reconnector
+        self._released: Optional[tuple] = None
+        self._exit_wait = 15.0
+        self._settle = 0.3
+        self._last_call = time.monotonic()
+        self._release_notice: Optional[str] = None
         self._factory = origin_factory
+        # Used only by _close_if_empty (detach reap of an EMPTY Origin): the
+        # force-kill fallback and the "has it exited yet?" probe. Injectable so
+        # tests never signal a real PID.
+        self._terminate_process = terminate_process or default_terminate_process
+        self._process_running = process_running or default_process_running
+        self._empty_close_wait = empty_close_wait
+        self.empty_close_result: Optional[str] = None
         self._registry = registry
         self._get_pid = get_pid or _default_get_pid
         self._autosave_policy = autosave_policy
@@ -173,6 +246,10 @@ class Session:
         self._ready = threading.Event()
         self.pid: Optional[int] = None
         self.instance: object = None
+        # True when this session was granted the USER's own Origin (attach
+        # mode); set by Pool.acquire before start(). close_origin refuses to
+        # close an attached window without an explicit confirm.
+        self.attached: bool = False
         self.saved_recovery_path: Optional[str] = None
         self.reaping: bool = False  # set once a reap has COMMITTED (stage 1)
         self._start_error: Optional[BaseException] = None
@@ -232,23 +309,28 @@ class Session:
                 self._start_error = exc
                 self._ready.set()
                 return
-            # Pass the factory so a dead proxy relaunches THIS session's own
+            # Pass a factory so a dead proxy relaunches THIS session's own
             # isolated instance, never the shared ApplicationSI (which could
-            # hijack the user's open Origin).
-            set_session_origin(self.instance, self._factory, self.session_id)
-            try:
-                pid = self._get_pid(self.instance)
-                self.pid = int(pid) if pid is not None else None
-            except Exception:
-                # Unknown PID -> None ("do not force-kill"), NEVER os.getpid().
-                self.pid = None
+            # hijack the user's open Origin). _relaunch also keeps self.instance
+            # and self.pid on the Origin the session now owns.
+            set_session_origin(self.instance, self._relaunch, self.session_id)
+            set_session_release_hook(self._release_instance)
+            mark_session_attached(self.attached)
+            self.pid = self._resolve_pid(self.instance)
             self._ready.set()
             self._start_dialog_watchdog()
             try:
                 while True:
-                    item = self._queue.get()
+                    try:
+                        item = self._queue.get(timeout=self._idle_wait())
+                    except queue.Empty:
+                        self._release_when_idle()
+                        continue
                     if item is self._STOP:
                         break
+                    if item is self._USER_CLOSE:
+                        self._release_for_user_close()
+                        continue
                     if item is self._SNAPSHOT:
                         self._snapshot()
                         continue
@@ -262,6 +344,10 @@ class Session:
                         break  # the session is reaped; the worker exits
                     request_id, name, kwargs, reply_fn = item
                     reply_fn(self._dispatch(request_id, name, kwargs))
+                    # Drop the finished call's references (reply closures, a
+                    # caught exception's frames) so none outlives the call.
+                    del item, kwargs, reply_fn
+                    self._last_call = time.monotonic()
             finally:
                 self._stop_dialog_watchdog()
                 clear_session_origin()
@@ -269,7 +355,174 @@ class Session:
             if com_inited:
                 self._com_uninitialize()
 
+    # -- idle release ------------------------------------------------------- #
+
+    def _idle_wait(self) -> Optional[float]:
+        """Seconds the worker may wait for work before trying to release its
+        Origin; None (wait forever) when there is nothing to release."""
+        if (self._idle_release_after <= 0 or self._reconnector is None
+                or self.attached or self.instance is None or self.pid is None):
+            return None
+        return max(0.0, self._last_call + self._idle_release_after
+                   - time.monotonic())
+
+    def _release_when_idle(self) -> None:
+        """Let go of an idle session's Origin so the user can close its window.
+
+        Skipped (and retried after another idle period) when another Origin is
+        running, because the way back could then lead to the wrong window."""
+        self._last_call = time.monotonic()  # when to retry if this is skipped
+        try:
+            if self._reconnector.others(self.pid):
+                return
+            # Periodic autosave cannot run while released, so do it now.
+            self._snapshot()
+        except Exception:  # noqa: BLE001 - unsure: keep the connection
+            return
+        self._release_origin()
+
+    def _release_for_user_close(self) -> None:
+        """The user pressed X and Origin refused because we hold it: let go, so
+        that pressing X again closes it.
+
+        Queued by the dialog watchdog, so a running tool call finishes first.
+        Unlike the idle release this does not autosave (Origin asks the user
+        about unsaved changes) and ignores other open Origins (the user asked;
+        a later reconnect to the wrong one is detected and refused)."""
+        if (self._reconnector is None or self.attached
+                or self.instance is None or self.pid is None):
+            return
+        # Wait until the refusal message is gone. Let go while it is still up
+        # and Origin 2018 carries on with the interrupted close, so whether one
+        # or two presses close the window would depend on timing.
+        watchdog = self._dialog_watchdog
+        for _ in range(50):
+            if watchdog is None or not watchdog.showing():
+                break
+            time.sleep(0.1)
+        else:
+            return  # still up: pressing X again starts over
+        for _ in range(10):
+            time.sleep(self._settle)
+            if self._release_origin():
+                return
+
+    def _release_origin(self) -> bool:
+        """Drop every reference to this session's Origin. Worker thread only.
+
+        The window and its unsaved edits stay as they are. The dialog watchdog
+        stops too: left running, it would dismiss the "Save changes?" prompt the
+        user gets when closing the window. The PID is forgotten as well, so no
+        watchdog can kill a process that later reuses it. Returns False, with
+        nothing released, if Origin could not be marked for the way back."""
+        pid, origin = self.pid, self.instance
+        token = secrets.token_hex(8)
+        try:
+            origin.Execute(f'string {_RELEASE_TOKEN_VAR}="{token}";')
+            if origin.LTStr(_RELEASE_TOKEN_VAR) != token:
+                return False
+        except Exception:  # noqa: BLE001 - busy or dead Origin: leave it alone
+            return False
+        del origin
+        self._release_instance()
+        self._reconnector.forget()
+        park_session_origin()
+        self._released = (pid, token)
+        return True
+
+    def _note_window_closed(self) -> None:
+        """The released Origin is gone: the user closed it, or it held an empty
+        project (Origin 2018 then exits by itself once released). Tell the agent on its next
+        successful call. ``get_origin`` launches a new one when needed."""
+        self._released = None
+        path = get_remembered_project_path()
+        state = (f"The last saved version of {path} is reopened in a new Origin "
+                 "when a tool needs it; edits not saved before closing are gone."
+                 if path else
+                 "Its project had never been saved from this session, so a tool "
+                 "that needs Origin starts with an empty project.")
+        self._release_notice = (
+            "[origin-mcp] This session's Origin was closed since the last call, "
+            f"by the user or, if its project was empty, by itself. {state}")
+
+    def _reconnect_released(self) -> None:
+        """Undo :meth:`_release_when_idle` before anything uses Origin.
+
+        If the user closed the window, only note it: ``get_origin`` launches a
+        fresh Origin when a tool needs one and reopens the last saved project.
+        If it is still running, reconnect and verify it is the same one. Raises
+        :class:`ReconnectError` rather than work in some other Origin window or
+        open the project a second time."""
+        if self._released is None:
+            return
+        pid, token = self._released
+        if not self._process_running(pid):
+            self._note_window_closed()
+            return
+        origin = None
+        try:
+            origin = self._reconnector.connect(pid)
+            same = origin.LTStr(_RELEASE_TOKEN_VAR) == token
+        except Exception:  # noqa: BLE001 - reported below
+            same = False
+        if not same:
+            del origin
+            gc.collect()
+            # Origin 2018 takes about 10 s to exit after its window closes.
+            if self._wait_process_gone(pid, self._exit_wait):
+                self._note_window_closed()
+                return
+            msg = (
+                f"This session's Origin (PID {pid}) is still open, but the server "
+                "could not reconnect to it, most likely because another Origin "
+                "window is open. Nothing was changed. Ask the user to close the "
+                "other Origin windows and retry, or to save and close this "
+                "session's Origin window; the next call then starts a new one.")
+            raise ReconnectError(msg)
+        self._released = None
+        self.instance = origin
+        self.pid = pid
+        self._reconnector.adopt(pid)
+        set_session_origin(origin)
+        self._start_dialog_watchdog()
+
     # -- S1 modal-dialog watchdog ------------------------------------------- #
+
+    def _resolve_pid(self, instance) -> Optional[int]:
+        """PID of ``instance`` via the injected resolver; unknown -> None
+        ("do not force-kill"), NEVER os.getpid()."""
+        try:
+            pid = self._get_pid(instance)
+            return int(pid) if pid is not None else None
+        except Exception:
+            return None
+
+    def _release_instance(self) -> None:
+        """Forget this session's Origin after an intentional close (called via
+        ``release_session_origin`` from ``close_origin``), so the worker holds
+        no COM reference that would keep Origin 2018 from exiting, and no
+        stale PID a watchdog could later act on. ``_relaunch`` restores both."""
+        self.instance = None
+        self.pid = None
+        self._stop_dialog_watchdog()
+
+    def _relaunch(self):
+        """Factory for every launch after the first (runs on this worker thread
+        from ``get_origin`` when the proxy is dead — e.g. after ``close_origin``
+        or an Origin crash).
+
+        Without it the session would keep pointing at the Origin it started
+        with: the detach reap's empty-Origin close, the dispatch watchdog's
+        force-kill, the lockfile's child PIDs and the dialog watchdog would all
+        act on a dead instance and a stale PID, and the relaunched Origin would
+        be left running when the session ends."""
+        inst = self._factory()
+        self.instance = inst
+        self.pid = self._resolve_pid(inst)
+        # The dialog watchdog watches one PID; move it to the new process.
+        self._stop_dialog_watchdog()
+        self._start_dialog_watchdog()
+        return inst
 
     def _start_dialog_watchdog(self) -> None:
         """Start the persistent per-session dialog watchdog once the PID is known.
@@ -297,6 +550,8 @@ class Session:
 
     def record_dialog_event(self, event: dict) -> None:
         """Record a detected modal dialog (called from the watchdog thread)."""
+        if event.get("close_refused"):
+            self._queue.put(self._USER_CLOSE)
         with self._dialog_lock:
             self._dialog_events.append(event)
             # Bound the history so a long session with a chatty dialog source
@@ -337,8 +592,22 @@ class Session:
         repoint the kept-open window's save target at the recovery file). A
         WEDGED worker is freed instead by the watchdog force-killing its PID.
         """
+        try:
+            self._reconnect_released()
+        except Exception:  # noqa: BLE001 - unreachable: leave the window open
+            return
+        if self.instance is None:
+            return  # closed already (by the user or close_origin)
         if not _reap_close_enabled():
-            return  # detach: leave the window untouched; the worker exits below
+            # detach: leave the window untouched; the worker exits below —
+            # EXCEPT an Origin with nothing in it, which would otherwise be left
+            # behind un-closable (Origin 2018 says it is "controlled by another
+            # program"). Anything uncertain keeps it.
+            try:
+                self._close_if_empty()
+            except Exception:
+                pass
+            return
         project_path = None
         if getter is not None:
             try:
@@ -364,6 +633,94 @@ class Session:
                     pass
                 break
 
+    def _project_is_empty(self) -> bool:
+        """True ONLY when the Origin provably holds no windows: the
+        WorksheetPages, GraphPages and MatrixPages counts all read as ints and
+        sum to 0. Any read failure means "unknown" -> False (keep the Origin).
+        A readable ``Pages`` (all pages, if this Origin exposes it) above 0
+        also keeps it, so a project holding only e.g. a Notes window survives."""
+        inst = self.instance
+        total = 0
+        for coll in ("WorksheetPages", "GraphPages", "MatrixPages"):
+            try:
+                n = getattr(inst, coll).Count
+            except Exception:
+                return False
+            if isinstance(n, bool) or not isinstance(n, int):
+                try:
+                    n = int(n)
+                except Exception:
+                    return False
+            total += n
+        if total != 0:
+            return False
+        try:
+            every = int(inst.Pages.Count)
+        except Exception:
+            every = None  # not exposed / unreadable: rely on the three above
+        if every is not None and every > 0:
+            return False
+        return True
+
+    def _close_if_empty(self) -> Optional[str]:
+        """Detach-reap helper: close this session's Origin iff it is EMPTY.
+
+        Conditions (all required): not attach mode (never the user's own
+        Origin), and :meth:`_project_is_empty`. Then mark the project clean
+        (``doc -s;``, so no "Save changes?" modal), ``Exit()``, and confirm by
+        PID. Origin 2018 ignores Exit on a ``-Embedding`` instance, so a process
+        still running after the wait is force-killed — but only with a known
+        PID; ``pid is None`` never force-kills.
+
+        Returns (and records in ``empty_close_result``) one of: "kept",
+        "closed", "forced", "exit-sent" (no PID to confirm/kill),
+        "still-running" (kill attempted, process survived)."""
+        result = "kept"
+        try:
+            if self.attached or self.instance is None or not self._project_is_empty():
+                return result
+            inst = self.instance
+            try:
+                inst.Execute("doc -s;")
+            except Exception:
+                pass
+            for closer in ("Exit", "Close"):
+                fn = getattr(inst, closer, None)
+                if callable(fn):
+                    try:
+                        fn()
+                    except Exception:
+                        pass
+                    break
+            pid = self.pid
+            if pid is None:
+                result = "exit-sent"
+                return result
+            if self._wait_process_gone(pid, self._empty_close_wait):
+                result = "closed"
+                return result
+            try:
+                self._terminate_process(pid)
+            except Exception:
+                pass
+            result = "forced" if self._wait_process_gone(pid, 1.0) else "still-running"
+            return result
+        finally:
+            self.empty_close_result = result
+
+    def _wait_process_gone(self, pid: int, timeout: float) -> bool:
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            try:
+                running = self._process_running(pid)
+            except Exception:
+                running = True  # unknown: keep waiting, then fall back
+            if not running:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+
     def submit_reap(self, recovery_dir: str, getter,
                     on_done: Optional[Callable[[], None]] = None) -> None:
         """Enqueue the graceful reap task onto this session's worker thread."""
@@ -375,6 +732,7 @@ class Session:
             if fn is None:
                 raise KeyError(f"unknown tool: {name!r}")
             kwargs = kwargs or {}
+            self._reconnect_released()
             # Autosave preflight (runs in THIS worker thread, so the snapshot
             # hits this session's own Origin instance). A required-snapshot
             # failure aborts the destructive op instead of risking silent loss.
@@ -394,6 +752,9 @@ class Session:
                 # oversized frame the peer would reject with a raw FrameError.
                 return {"type": "response", "request_id": request_id, "ok": False,
                         "result": None, "error": oversized}
+            if self._release_notice is not None:
+                response["notice"] = self._release_notice
+                self._release_notice = None
             return response
         except Exception as exc:
             return {"type": "response", "request_id": request_id, "ok": False,
@@ -447,6 +808,8 @@ class Session:
         policy = self._autosave_policy
         if policy is None or not policy.enabled:
             return
+        if self._released is not None:
+            return  # released while idle: get_origin would launch a second one
         if not self._has_work.has_work:
             return  # nothing worth protecting yet
         try:
@@ -515,9 +878,17 @@ class Pool:
                  autosave_policy: Optional[AutosavePolicy] = None,
                  attach_factory: Optional[OriginFactory] = None,
                  attach_get_pid: Optional[GetPid] = None,
-                 dialog_watchdog_factory: Optional[Callable[[int, Callable[[dict], None]], object]] = None):
+                 dialog_watchdog_factory: Optional[Callable[[int, Callable[[dict], None]], object]] = None,
+                 terminate_process: Optional[TerminateProcess] = None,
+                 process_running: Optional[Callable[[int], bool]] = None,
+                 idle_release_after: float = 0.0,
+                 reconnector: Optional[OriginReconnector] = None):
+        self._idle_release_after = idle_release_after
+        self._reconnector = reconnector
         self._factory = origin_factory
         self._registry = registry
+        self._terminate_process = terminate_process
+        self._process_running = process_running
         self._max_size = max_size
         self._get_pid = get_pid
         self._start_timeout = start_timeout
@@ -567,7 +938,12 @@ class Pool:
                 session_id, factory, self._registry, get_pid,
                 autosave_policy=self._autosave_policy,
                 dialog_watchdog_factory=self._dialog_watchdog_factory,
+                terminate_process=self._terminate_process,
+                process_running=self._process_running,
+                idle_release_after=self._idle_release_after,
+                reconnector=self._reconnector,
             )
+            session.attached = bool(use_attach)
             if use_attach:
                 self._attach_session_id = session_id
             self._sessions[session_id] = session  # reserve the slot
@@ -806,6 +1182,29 @@ class SingletonGuard:
             self._fh = None
 
 
+_REPLACE_RETRY_DELAYS = (0.01, 0.02, 0.05, 0.1, 0.2)  # ~0.4 s worst case
+
+
+def _replace_with_retry(tmp: str, path: str, *, sleep=time.sleep) -> None:
+    """``os.replace(tmp, path)``, retried briefly on Windows sharing errors.
+
+    Windows refuses to replace a file that another process has open without
+    delete sharing — a shim reading ``daemon.json`` at that moment, or an
+    antivirus scanner looking at the freshly written file — and raises
+    PermissionError. That condition clears within milliseconds, so retry a few
+    times before giving up; the last error propagates unchanged."""
+    if sys.platform != "win32":
+        os.replace(tmp, path)
+        return
+    for delay in _REPLACE_RETRY_DELAYS:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            sleep(delay)
+    os.replace(tmp, path)
+
+
 def write_lockfile(path: str, port: int, token: str, pid: int,
                    child_pids: list[int]) -> None:
     """Atomically write the daemon discovery lockfile (user-only on POSIX).
@@ -824,7 +1223,7 @@ def write_lockfile(path: str, port: int, token: str, pid: int,
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:
             json.dump(data, fh)
-    os.replace(tmp, path)
+    _replace_with_retry(tmp, path)
     if sys.platform != "win32":
         os.chmod(path, 0o600)
 
@@ -879,7 +1278,7 @@ def write_sessions(path: str, data: dict) -> None:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:
             json.dump(data, fh)
-    os.replace(tmp, path)
+    _replace_with_retry(tmp, path)
     if sys.platform != "win32":
         os.chmod(path, 0o600)
 
@@ -950,8 +1349,16 @@ def _ensure_private_dir(directory: str) -> None:
 
 def default_lockfile_path() -> str:
     if sys.platform == "win32":
-        base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
-        directory = os.path.join(base, "origin-pro-mcp")
+        # NOT %LOCALAPPDATA%: an MSIX-packaged client (e.g. the Store build of
+        # Claude Desktop) has its AppData writes redirected into the package's
+        # private LocalCache, even for child processes without package identity.
+        # The shim then sees a different daemon.json than the daemon it spawned
+        # through WMI (which runs outside the package) — a stale lockfile, a
+        # 20 s spawn timeout, every time. The user profile root is not
+        # virtualized, so every client and the daemon agree on this path.
+        base = (os.environ.get("USERPROFILE") or os.environ.get("LOCALAPPDATA")
+                or tempfile.gettempdir())
+        directory = os.path.join(base, ".origin-pro-mcp")
         os.makedirs(directory, exist_ok=True)
         return os.path.join(directory, "daemon.json")
     # POSIX: keep the token-bearing lockfile in a user-private 0700 dir.
@@ -1025,6 +1432,23 @@ def default_is_alive(pid: int) -> bool:
     except OSError:
         return False
     return True
+
+
+def default_process_running(pid: int) -> bool:
+    """True while process ``pid`` is still running — out-of-band, no COM.
+
+    Unlike :func:`default_is_alive` (which only checks that a handle can be
+    opened, and so stays True for an exited process whose handle someone still
+    holds), Windows checks the process is not yet signalled. Used to confirm an
+    ``Exit`` actually took before falling back to a force-kill.
+    """
+    if not pid:
+        return False
+    if sys.platform == "win32":
+        from .winproc import process_running
+
+        return process_running(pid)
+    return default_is_alive(pid)
 
 
 def iter_registered_tools(mcp) -> dict:
@@ -1181,6 +1605,8 @@ class Daemon:
               dialog_watchdog_factory: Optional[Callable[[int, Callable[[dict], None]], object]] = None,
               generation: Optional[str] = None,
               live_origin_pids: Optional[Callable[[], set]] = None,
+              idle_release_after: float = 0.0,
+              reconnector: Optional[OriginReconnector] = None,
               monitor_tick: float = 0.01) -> bool:
         """Acquire the singleton, sweep any orphans left by a crashed prior
         daemon, start the server/pool/watchdog/monitor, write the lockfile, and
@@ -1249,7 +1675,13 @@ class Daemon:
                           autosave_policy=autosave_policy,
                           attach_factory=attach_factory,
                           attach_get_pid=attach_get_pid,
-                          dialog_watchdog_factory=dialog_watchdog_factory)
+                          dialog_watchdog_factory=dialog_watchdog_factory,
+                          # Same injected kill/liveness hooks as the watchdog
+                          # and startup sweep, for the empty-Origin close.
+                          terminate_process=self._terminate,
+                          process_running=is_alive,
+                          idle_release_after=idle_release_after,
+                          reconnector=reconnector)
         self._watchdog = Watchdog(terminate_process=self._terminate,
                                   on_reap=self._on_watchdog_reap,
                                   tick=monitor_tick, clock=self._clock)
@@ -2095,11 +2527,66 @@ _LAUNCH_LOCK = threading.Lock()
 _real_pid_tls = threading.local()
 
 
+def _registered_origin_images() -> tuple:
+    """Executable basename(s) COM actually launches for Origin, read from the
+    ``LocalServer32`` registration of ``Origin.Application`` /
+    ``Origin.ApplicationSI``.
+
+    This is what ``tasklist`` reports, and it is often NOT one of the default
+    names: Origin 2018 (9.5) ships ``Origin95_64.exe`` and registers the server
+    with an 8.3 short path, so the process shows up as ``ORIGIN~1.EXE``. Without
+    it, PID capture silently fails and the dialog watchdog, force-kill backstop
+    and orphan reclaim are all disabled. Windows-only, best-effort (``()``
+    elsewhere or on any registry error).
+    """
+    try:
+        import winreg
+    except ImportError:
+        return ()
+    names: list = []
+    views = (0, getattr(winreg, "KEY_WOW64_32KEY", 0), getattr(winreg, "KEY_WOW64_64KEY", 0))
+    for progid in ("Origin.Application", "Origin.ApplicationSI"):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, progid + "\\CLSID") as key:
+                clsid = winreg.QueryValue(key, None)
+        except OSError:
+            continue
+        for view in views:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT,
+                                    f"CLSID\\{clsid}\\LocalServer32", 0,
+                                    winreg.KEY_READ | view) as key:
+                    cmd = (winreg.QueryValue(key, None) or "").strip()
+            except OSError:
+                continue
+            if cmd.startswith('"'):
+                exe = cmd[1:].split('"', 1)[0]
+            else:
+                exe = cmd.split(" -", 1)[0].split(" /", 1)[0].strip()
+            # ntpath, not os.path: the registry always holds a Windows path,
+            # and posixpath.basename would not split on backslashes.
+            base = ntpath.basename(exe)
+            if base and base.lower() not in {n.lower() for n in names}:
+                names.append(base)
+            break
+    return tuple(names)
+
+
 def _origin_image_names() -> tuple:
+    """Image names that identify an Origin process in ``tasklist``.
+
+    ``ORIGIN_PRO_MCP_ORIGIN_IMAGE`` (comma-separated) replaces the built-in
+    defaults; the names read from the COM registration are ALWAYS added, so a
+    wrong or stale override can no longer disable PID capture.
+    """
     override = os.environ.get("ORIGIN_PRO_MCP_ORIGIN_IMAGE")
     if override:
-        return tuple(n.strip() for n in override.split(",") if n.strip())
-    return _DEFAULT_ORIGIN_IMAGES
+        base = tuple(n.strip() for n in override.split(",") if n.strip())
+    else:
+        base = _DEFAULT_ORIGIN_IMAGES
+    seen = {n.lower() for n in base}
+    extra = tuple(n for n in _registered_origin_images() if n.lower() not in seen)
+    return base + extra
 
 
 def _origin_process_pids() -> set:
@@ -2208,6 +2695,28 @@ def _window_title(hwnd) -> str:
         return ""
 
 
+def _window_text(hwnd) -> str:
+    """The text of a dialog's controls (message, buttons), or ''."""
+    try:
+        import win32gui
+
+        texts: list = []
+        win32gui.EnumChildWindows(
+            hwnd, lambda child, _: texts.append(win32gui.GetWindowText(child)) or True,
+            None)
+        return "\n".join(t for t in texts if t)
+    except Exception:
+        return ""
+
+
+def _is_close_refusal(text: str) -> bool:
+    """True for the message Origin shows when the user presses X while a COM
+    client holds it. Seen on Origin 2018 (English UI): "Origin cannot be closed
+    because it is being controlled by another application"."""
+    text = " ".join(text.lower().split())
+    return "cannot be closed" in text and "controlled by another" in text
+
+
 def _dialog_autodismiss_enabled() -> bool:
     """Whether the per-session watchdog auto-closes modal dialogs it finds.
 
@@ -2221,7 +2730,7 @@ def _dialog_autodismiss_enabled() -> bool:
 
 
 def _scan_dialogs_once(pid, seen_hwnds, find_dialogs, get_title, close,
-                       autodismiss) -> tuple:
+                       autodismiss, get_text=None) -> tuple:
     """One out-of-band (COM-free) scan for modal dialogs owned by ``pid``.
 
     Returns ``(events, current_hwnds)``. An event dict
@@ -2230,7 +2739,8 @@ def _scan_dialogs_once(pid, seen_hwnds, find_dialogs, get_title, close,
     autodismiss-off does not spam an event every poll. ``current_hwnds`` is the
     full set found this scan (the caller carries it forward as the next
     ``seen_hwnds``). Pure/injectable: all Win32 access goes through the passed
-    ``find_dialogs`` / ``get_title`` / ``close`` seams.
+    ``find_dialogs`` / ``get_title`` / ``close`` / ``get_text`` seams. The event
+    for Origin's refusal to close also carries ``"close_refused": True``.
     """
     events: list = []
     hwnds = find_dialogs(pid) or []
@@ -2250,15 +2760,23 @@ def _scan_dialogs_once(pid, seen_hwnds, find_dialogs, get_title, close,
             title = get_title(hwnd) or ""
         except Exception:
             title = ""
+        refused = False
+        if get_text is not None:  # read it before the dialog is closed
+            try:
+                refused = _is_close_refusal(get_text(hwnd) or "")
+            except Exception:
+                refused = False
         dismissed = False
-        if autodismiss:
+        # The refusal is a bare OK message; it must go for X to work again.
+        if autodismiss or refused:
             try:
                 close(hwnd)
                 dismissed = True
             except Exception:
                 dismissed = False
         events.append({"time": time.time(), "title": title,
-                       "dismissed": dismissed})
+                       "dismissed": dismissed,
+                       **({"close_refused": True} if refused else {})})
     return events, current
 
 
@@ -2277,7 +2795,8 @@ class DialogWatchdog:
 
     def __init__(self, pid, on_event, interval: float = 2.0,
                  find_dialogs=None, get_title=None, close=None,
-                 autodismiss: Optional[bool] = None):
+                 autodismiss: Optional[bool] = None, get_text=None):
+        self._text = get_text or _window_text
         self._pid = pid
         self._on_event = on_event
         self._interval = interval
@@ -2300,6 +2819,13 @@ class DialogWatchdog:
         self._stop.set()
         self._thread.join(timeout=join_timeout)
 
+    def showing(self) -> bool:
+        """True while a dialog of the watched Origin is open."""
+        try:
+            return bool(self._find(self._pid))
+        except Exception:
+            return False
+
     def poll_once(self) -> list:
         """Run one scan, feed any new events to ``on_event``, return them.
 
@@ -2310,7 +2836,7 @@ class DialogWatchdog:
             with self._poll_lock:
                 events, current = _scan_dialogs_once(
                     self._pid, self._seen, self._find, self._title, self._close,
-                    self._autodismiss,
+                    self._autodismiss, self._text,
                 )
                 self._seen = current
         except Exception:
@@ -2389,6 +2915,44 @@ def _real_origin_get_pid(instance: object) -> Optional[int]:
     force-kill", never "kill the daemon itself".
     """
     return getattr(_real_pid_tls, "pid", None)
+
+
+def _connect_running_origin(pid: int):
+    """Connect to an already-running Origin via ``Origin.ApplicationSI``.
+
+    That server attaches to a running instance, but starts a new one when it
+    finds none it can use. Such a stray is ours, so it is terminated at once;
+    ``_LAUNCH_LOCK`` keeps another session's launch from being mistaken for it.
+    """
+    import win32com.client  # Windows-only; imported lazily on the worker thread
+
+    with _LAUNCH_LOCK:
+        before = _origin_process_pids()
+        origin = win32com.client.Dispatch("Origin.ApplicationSI")
+        strays = _origin_process_pids() - before
+    if strays and pid in before:
+        del origin
+        for stray in strays:
+            default_terminate_process(stray)
+        msg = "Origin.ApplicationSI started a new Origin instead of attaching"
+        raise ReconnectError(msg)
+    return origin
+
+
+def _set_captured_pid(pid: Optional[int]) -> None:
+    _real_pid_tls.pid = pid
+
+
+def resolve_reconnector(factory: OriginFactory) -> Optional[OriginReconnector]:
+    """Idle release needs a real Origin and its PID; None disables it."""
+    if factory is not _real_origin_factory:
+        return None
+    return OriginReconnector(
+        connect=_connect_running_origin,
+        others=lambda pid: bool(_origin_process_pids() - {pid}),
+        adopt=_set_captured_pid,
+        forget=lambda: _set_captured_pid(None),
+    )
 
 
 def resolve_origin_factory() -> OriginFactory:
@@ -2559,7 +3123,9 @@ def main(argv: Optional[list] = None) -> int:
                         autosave_policy=autosave_policy,
                         attach_factory=attach_factory,
                         attach_get_pid=_attach_get_pid,
-                        dialog_watchdog_factory=dialog_watchdog_factory):
+                        dialog_watchdog_factory=dialog_watchdog_factory,
+                        idle_release_after=_idle_release_from_env(),
+                        reconnector=resolve_reconnector(factory)):
         return 0  # another daemon owns the singleton; the loser exits cleanly
 
     stop = threading.Event()

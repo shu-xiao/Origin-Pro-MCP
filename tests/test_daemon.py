@@ -835,3 +835,19 @@ def test_soft_timeout_warning_names_the_modal_dialog(tmp_path):
         for c in conns:
             c.close()
         daemon.stop()
+
+
+def test_release_instance_clears_instance_pid_and_stops_watchdog():
+    """close_origin's release hook: the worker must keep no COM reference (Origin
+    2018 will not exit while one is held) and no stale PID."""
+    from origin_pro_mcp.daemon import Session
+
+    session = Session("s-rel", FakeFactory(), {"list_worksheets": lambda: "[]"})
+    session.instance = object()
+    session.pid = 4321
+    stopped = []
+    session._stop_dialog_watchdog = lambda: stopped.append(1)
+    session._release_instance()
+    assert session.instance is None
+    assert session.pid is None
+    assert stopped == [1]
