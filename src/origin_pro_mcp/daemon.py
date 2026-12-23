@@ -227,6 +227,7 @@ class Session:
         self._reconnector = reconnector
         self._released: Optional[tuple] = None
         self._exit_wait = 15.0
+        self._settle = 0.3
         self._last_call = time.monotonic()
         self._release_notice: Optional[str] = None
         self._factory = origin_factory
@@ -391,12 +392,20 @@ class Session:
         if (self._reconnector is None or self.attached
                 or self.instance is None or self.pid is None):
             return
-        # The refusal message may still be closing, and Origin rejects COM calls
-        # while a modal dialog is up.
+        # Wait until the refusal message is gone. Let go while it is still up
+        # and Origin 2018 carries on with the interrupted close, so whether one
+        # or two presses close the window would depend on timing.
+        watchdog = self._dialog_watchdog
+        for _ in range(50):
+            if watchdog is None or not watchdog.showing():
+                break
+            time.sleep(0.1)
+        else:
+            return  # still up: pressing X again starts over
         for _ in range(10):
+            time.sleep(self._settle)
             if self._release_origin():
                 return
-            time.sleep(0.3)
 
     def _release_origin(self) -> bool:
         """Drop every reference to this session's Origin. Worker thread only.
@@ -415,10 +424,10 @@ class Session:
         except Exception:  # noqa: BLE001 - busy or dead Origin: leave it alone
             return False
         del origin
-        self._released = (pid, token)
         self._release_instance()
         self._reconnector.forget()
         park_session_origin()
+        self._released = (pid, token)
         return True
 
     def _note_window_closed(self) -> None:
@@ -2807,6 +2816,13 @@ class DialogWatchdog:
     def stop(self, join_timeout: float = 2.0) -> None:
         self._stop.set()
         self._thread.join(timeout=join_timeout)
+
+    def showing(self) -> bool:
+        """True while a dialog of the watched Origin is open."""
+        try:
+            return bool(self._find(self._pid))
+        except Exception:
+            return False
 
     def poll_once(self) -> list:
         """Run one scan, feed any new events to ``on_event``, return them.

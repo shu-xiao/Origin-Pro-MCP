@@ -56,6 +56,7 @@ class World:
         self.apps, self.refs, self.watchdogs = [], [], []
         self.captured = "untouched"
         self.other_open = False
+        self.dialog_open = lambda: False
         self.connect_to = None      # what ApplicationSI attaches to
 
     def _proxy(self, app):
@@ -82,6 +83,9 @@ class World:
 
             def stop(self):
                 world.watchdogs.remove(pid)
+
+            def showing(self):
+                return world.dialog_open()
         return W()
 
 
@@ -119,6 +123,7 @@ def make(world, monkeypatch):
                 forget=lambda: _capture(world, None)))
         s.attached = attached
         s._exit_wait = 0.3
+        s._settle = 0.01
         s.start(ready_timeout=5)
         sessions.append(s)
         return s
@@ -278,6 +283,17 @@ def test_pressing_x_retries_while_the_message_still_blocks_com(make, world, monk
 
     monkeypatch.setattr(Proxy, "Execute", busy)
     s.record_dialog_event(dict(REFUSED))
+    wait_released(s)
+
+
+def test_pressing_x_waits_until_the_message_is_gone(make, world):
+    s = make(idle=0)
+    up = [True]
+    world.dialog_open = lambda: up[0]
+    s.record_dialog_event(dict(REFUSED))
+    time.sleep(0.3)
+    assert s._released is None and world.held() == 1
+    up[0] = False
     wait_released(s)
 
 
