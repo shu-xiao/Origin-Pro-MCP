@@ -37,7 +37,7 @@ from typing import Optional, Tuple
 
 from mcp.server.fastmcp import FastMCP
 
-from . import transport
+from . import origin_install, transport
 from .daemon import (
     DISPATCH_KILL_GRACE_DEFAULT,
     DISPATCH_TIMEOUT_DEFAULT,
@@ -284,6 +284,11 @@ def ensure_daemon(lockfile_path: Optional[str] = None, *,
             f"(lockfile: {lockfile_path}). Start it with "
             "'python -m origin_pro_mcp.daemon' and retry."
         )
+
+    # Stop here on a computer without Origin rather than start a daemon that
+    # could only fail. The daemon checks again before each launch.
+    if not origin_install.uses_custom_factory():
+        origin_install.require_origin()
 
     _spawn_daemon(lockfile_path)
 
