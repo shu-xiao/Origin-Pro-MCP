@@ -28,6 +28,7 @@ dependencies = [
 [project.scripts]
 origin-pro-mcp = "origin_pro_mcp.app:main"
 origin-pro-cli = "origin_pro_mcp.cli:main"
+origin-pro-connect = "origin_pro_mcp.connect:main"
 
 [project.urls]
 Homepage = "https://github.com/youngminsw/Origin-Pro-MCP"

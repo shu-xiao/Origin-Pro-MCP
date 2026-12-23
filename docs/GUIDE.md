@@ -46,7 +46,7 @@ Find your app and follow only that part.
 | Your app | What to do |
 | :--- | :--- |
 | Claude Desktop | [Paste the settings](#paste-the-settings) |
-| Claude Code, Codex CLI, Gemini CLI | [Run one command](#run-one-command) |
+| Claude Code, Codex CLI, Gemini CLI, OpenCode | [Run one command](#run-one-command) |
 | Claude, on every computer you sign in to | [Install the Claude plugin](#install-the-claude-plugin) |
 | ChatGPT desktop app, Codex in an IDE, VS Code (GitHub Copilot) | [Fill in a form](#fill-in-a-form) |
 | Google Antigravity, Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf), Cline, LM Studio | [Paste the settings](#paste-the-settings) |
@@ -113,6 +113,14 @@ codex mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origi
 gemini mcp add --scope user origin-pro uvx -- --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
 ```
 
+[OpenCode](https://opencode.ai/docs/mcp-servers/) (in version 2, add `--global` before `--` to use it in every project):
+
+```bat
+opencode mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+```
+
+Since June 18, 2026, Gemini CLI [no longer serves](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/) personal Google accounts (free, AI Pro, and AI Ultra); use Antigravity instead. It still works with a company license or a paid API key.
+
 Then start a new session. For Codex, also [allow more time](#more-time-for-codex-and-chatgpt-desktop).
 
 ### Fill in a form
@@ -157,6 +165,8 @@ Any app that supports **local (stdio) MCP servers** should work. Look for "MCP" 
 
 - **Command:** `uvx`
 - **Arguments:** `--quiet`, `--from`, `https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip`, `origin-pro-mcp`
+
+**Kiro** has an install button. Do Step 1 and Step 2 first: [![Install in Kiro](https://img.shields.io/badge/Install_in_Kiro-7C3AED?style=for-the-badge)](https://kiro.dev/launch/mcp/add?name=origin-pro&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--quiet%22%2C%22--from%22%2C%22https%3A%2F%2Fgithub.com%2Fshu-xiao%2FOrigin-Pro-MCP%2Farchive%2Frefs%2Fheads%2Fmain.zip%22%2C%22origin-pro-mcp%22%5D%7D)
 
 ### Websites and phone apps
 

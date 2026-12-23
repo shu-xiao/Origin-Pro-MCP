@@ -8,21 +8,27 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
+from origin_pro_mcp import connect
+
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = "https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip"
 ARGS = ["--quiet", "--from", SOURCE, "origin-pro-mcp"]
+APPS = ("codex", "antigravity")
 
 
 def _query(link):
     return {k: v[0] for k, v in parse_qs(urlsplit(link).query).items()}
 
 
-@pytest.mark.parametrize("readme", ["README.md", "README.zh-TW.md"])
-def test_install_buttons(readme):
-    text = (ROOT / readme).read_text(encoding="utf-8")
+@pytest.mark.parametrize("suffix", ["", ".zh-TW"])
+def test_install_buttons(suffix):
+    text = "".join((ROOT / f"{name}{suffix}.md").read_text(encoding="utf-8")
+                   for name in ("README", "docs/GUIDE"))
     links = {urlsplit(u).netloc: _query(u)
              for u in re.findall(r"\]\((https://[^)\s]+\?[^)\s]+)\)", text)}
     links.pop("img.shields.io", None)
+    for app in APPS:
+        assert f"/raw/main/install/setup-{app}.zip)" in text
     vscode = links.pop("insiders.vscode.dev")["url"]
     configs = [json.loads(unquote(vscode.removeprefix("vscode:mcp/install?")))]
     assert configs[0].pop("name") == "origin-pro"
@@ -33,7 +39,6 @@ def test_install_buttons(readme):
     configs.append(json.loads(links.pop("kiro.dev")["config"]))
     assert not links
     assert configs == [{"command": "uvx", "args": ARGS}] * 4
-    assert "uvx " + " ".join(ARGS) in text
 
 
 def test_claude_desktop_bundle_matches_its_source():
@@ -49,11 +54,19 @@ def test_claude_desktop_bundle_matches_its_source():
     assert SOURCE in source["pyproject.toml"]
 
 
-def test_setup_script_is_ascii_with_windows_line_endings():
-    raw = (ROOT / "install" / "setup.cmd").read_bytes()
-    raw.decode("ascii")
+def test_connect_command_uses_the_same_server():
+    assert (connect.COMMAND, connect.ARGS) == ("uvx", ARGS)
+    assert set(connect.APPS) == set(APPS)
+
+
+@pytest.mark.parametrize("name", ["setup", *(f"setup-{app}" for app in APPS)])
+def test_setup_script_is_ascii_with_windows_line_endings(name):
+    raw = (ROOT / "install" / f"{name}.cmd").read_bytes()
+    text = raw.decode("ascii")
     assert raw.count(b"\n") == raw.count(b"\r\n") > 0
-    assert SOURCE.encode() in raw
-    with zipfile.ZipFile(ROOT / "install" / "setup.zip") as archive:
-        assert archive.namelist() == ["setup.cmd"]
-        assert archive.read("setup.cmd") == raw, "put the new setup.cmd in setup.zip"
+    assert SOURCE in text
+    app = name.partition("-")[2]
+    assert ("origin-pro-connect " + app in text) == bool(app)
+    with zipfile.ZipFile(ROOT / "install" / f"{name}.zip") as archive:
+        assert archive.namelist() == [f"{name}.cmd"]
+        assert archive.read(f"{name}.cmd") == raw, "put the new script in its zip"
