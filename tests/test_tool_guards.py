@@ -505,3 +505,10 @@ def test_delete_graph_unknown_lists_open_graphs(fake_origin):
 
     with pytest.raises(ValueError, match="Open graphs: Graph1"):
         delete_graph("Ghost")
+
+
+def test_color_names_match_origins_color_list():
+    # https://docs.originlab.com/labtalk/ref/list-of-colors/
+    from origin_pro_mcp.tools.style import COLOR_MAP
+
+    assert (COLOR_MAP["orange"], COLOR_MAP["purple"], COLOR_MAP["gray"]) == (15, 10, 20)
