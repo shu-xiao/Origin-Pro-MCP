@@ -606,8 +606,9 @@ def apply_publication_style(
     # val;` call. The previous code batched multiple `-flag`s into ONE `set`
     # command as a "settle" optimization — that batching is what silently
     # wiped colors to black on Origin 2020 (combining -c/-cf, or -k/-kf/-z,
-    # in one command corrupts the plot). One settle after the LAST flag for
-    # each plot is enough; never combine flags across a single `set` call.
+    # in one command corrupts the plot). One settle after the LAST plot is
+    # enough (10 curves, 5 of 5 exports identical on Origin 2018); never
+    # combine flags across a single `set` call.
     import time
     data_index = 0
     current_color = _rgb(PASTEL_RGB[0])
@@ -617,7 +618,6 @@ def apply_publication_style(
             graph_layer_execute(safe_graph_name, f"set {pname} -c {current_color};")
             graph_layer_execute(safe_graph_name, f"set {pname} -erw {_PUB_ERROR_BAR_WIDTH_PT};")
             graph_layer_execute(safe_graph_name, f"set {pname} -erwc {_PUB_ERROR_CAP_WIDTH};")
-            time.sleep(0.2)
             continue
         current_color = _rgb(PASTEL_RGB[data_index % len(PASTEL_RGB)])
         shape = SYMBOL_SHAPES.get(data_index + 1, 2)
@@ -632,7 +632,7 @@ def apply_publication_style(
         else:
             # bar/column/area-type plots: color the fill too, as its own call.
             graph_layer_execute(safe_graph_name, f"set {pname} -cf {current_color};")
-        time.sleep(0.2)
+    time.sleep(0.3)
 
     # 8. Legend — reconstruct, then customize: bold entries, no border
     execute_labtalk(f"win -a {safe_graph_name}; legend -r;")

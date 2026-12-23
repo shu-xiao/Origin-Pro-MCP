@@ -663,3 +663,18 @@ def test_the_next_call_sees_changed_columns_and_data(fake_origin):
     fake_origin.books[0].sheets[0].columns.insert(1, FakeColumn("Z", col_type=3))
     fake_origin.worksheet_data = [(1.0, 7.0, 9.0)]
     assert _collect_xy("Graph1") == ([7.0], [9.0])
+
+
+def test_styling_does_not_wait_for_every_curve(fake_origin, monkeypatch):
+    from origin_pro_mcp.tools import style
+
+    waits = {}
+    for curves in (1, 10):
+        _sheet(fake_origin, [3] + [0] * 10, [tuple(range(11)), tuple(range(1, 12))], "B")
+        names = [c.Name for c in fake_origin.books[0].sheets[0].columns[1:]]
+        fake_origin.graphs[0].plot_names = [f"Book1_{n}" for n in names[:curves]]
+        slept = []
+        monkeypatch.setattr("time.sleep", slept.append)
+        style.apply_publication_style("Graph1")
+        waits[curves] = sum(slept)
+    assert waits[10] == waits[1]
