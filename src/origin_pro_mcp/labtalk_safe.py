@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import threading
 from collections.abc import Iterable
 from typing import Final
 
@@ -10,6 +11,14 @@ _NAME_RE: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _WSL_PATH_RE: Final = re.compile(r"^/mnt/([A-Za-z])(/.*)?$")
 _VARIABLE_RE: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*[$]?$")
 _STRING_BLOCKLIST: Final = {'"', "\r", "\n"}
+
+
+def _abbreviations(command: str, shortest: int = 2) -> str:
+    """Regex for a LabTalk command name and its abbreviations: LabTalk accepts
+    any leading part of at least two letters (``wi``, ``win``, ``window``)."""
+    forms = (command[:n] for n in range(len(command), shortest - 1, -1))
+    return f"(?:{'|'.join(forms)})"
+
 
 # Confirm-list: real LabTalk command tokens that can touch files, the project,
 # or the system. Everything else (incl. save, saveAs, open, expGraph, file) is
@@ -21,16 +30,22 @@ _LABTALK_CONFIRM_PATTERNS: Final = (
     ("system.", re.compile(r"\bsystem\s*\.", re.IGNORECASE)),
     ("system(", re.compile(r"\bsystem\s*\(", re.IGNORECASE)),
     ("run.section", re.compile(r"\brun\s*\.\s*section\b", re.IGNORECASE)),
+    ("run.file/LoadOC/addOC/dialog/python", re.compile(
+        r"\brun\s*\.\s*(?:file|loadoc|addoc|dialog|python)\b", re.IGNORECASE)),
     ("run -", re.compile(r"\brun\s*-\s*[A-Za-z]", re.IGNORECASE)),
     ("dll", re.compile(r"\bdll\b", re.IGNORECASE)),
     ("dde", re.compile(r"\bdde\b", re.IGNORECASE)),
     ("getfilename", re.compile(r"\bgetfilename\b", re.IGNORECASE)),
     ("getsavename", re.compile(r"\bgetsavename\b", re.IGNORECASE)),
-    ("doc -s", re.compile(r"\bdoc\s*-\s*s\b", re.IGNORECASE)),
-    ("doc -n", re.compile(r"\bdoc\s*-\s*n\b", re.IGNORECASE)),
-    ("del/delete", re.compile(r"\b(?:del|delete)\b", re.IGNORECASE)),
-    ("win -c/-cd/-ct", re.compile(r"\bwin\s*-\s*c[dt]?\b", re.IGNORECASE)),
-    ("label -r", re.compile(r"\blabel\s*-\s*r\b", re.IGNORECASE)),
+    ("doc -s", re.compile(rf"\b{_abbreviations('document')}\s*-\s*s\b", re.IGNORECASE)),
+    ("doc -n", re.compile(rf"\b{_abbreviations('document')}\s*-\s*n\b", re.IGNORECASE)),
+    ("del/delete", re.compile(
+        # "de" is also a plausible variable name: only as a command there.
+        rf"\b{_abbreviations('delete', 3)}\b|(?:^|[;{{}}])\s*de\s+[-\w%\[]",
+        re.IGNORECASE | re.MULTILINE)),
+    ("win -c/-cd/-ct", re.compile(
+        rf"\b{_abbreviations('window')}\s*-\s*c[dt]?\b", re.IGNORECASE)),
+    ("label -r", re.compile(rf"\b{_abbreviations('label')}\s*-\s*r\b", re.IGNORECASE)),
 )
 
 
@@ -130,12 +145,32 @@ def validate_text_escapes(value: str, field: str) -> None:
             )
 
 
-def labtalk_text(value: str, field: str) -> str:
-    """``labtalk_string`` for TEXT-OBJECT content (axis labels, titles,
-    annotations): additionally rejects unsupported markup escapes that can
-    wedge Origin via a modal dialog."""
+# ``%A`` in "at.%Al" names a LabTalk string register, whose content would
+# replace it. ``%(...)`` is left alone: Origin users write %(?Y) on purpose.
+_REGISTER_PERCENT_RE = re.compile(r"%(?=[A-Za-z0-9])")
+
+
+def literal_percent(value: str) -> str:
+    """Text for a TEXT OBJECT with ``%`` before a letter or digit written as
+    ``\\v(%)``, Origin's markup for a literal character."""
+    return _REGISTER_PERCENT_RE.sub(lambda _m: "\\v(%)", value)
+
+
+def labtalk_label(value: str, field: str) -> str:
+    """``labtalk_string`` for TEXT-OBJECT content (axis labels, titles):
+    additionally rejects unsupported markup escapes that can wedge Origin via a
+    modal dialog, and keeps ``%`` signs literal."""
     validate_text_escapes(value, field)
-    return labtalk_string(value, field)
+    return labtalk_string(literal_percent(value), field)
+
+
+def labtalk_text(value: str, field: str) -> str:
+    """A LabTalk string EXPRESSION for column names, units and comments. Like
+    :func:`labtalk_label`, but worksheet headers show markup as typed, so a
+    ``%`` before a letter or digit is joined in as ``char(37)$``."""
+    validate_text_escapes(value, field)
+    return '+char(37)$+'.join(
+        labtalk_string(part, field) for part in _REGISTER_PERCENT_RE.split(value))
 
 
 def labtalk_formula(value: str, field: str) -> str:
@@ -177,6 +212,10 @@ def windows_path(value: str, field: str) -> str:
     if not path:
         msg = f"{field} cannot be empty."
         raise ValueError(msg)
+    if any(char in path for char in _STRING_BLOCKLIST):
+        # Windows allows none of these in a path, and callers quote it in LabTalk.
+        msg = f"{field} cannot contain double quotes or line breaks."
+        raise ValueError(msg)
     match = _WSL_PATH_RE.fullmatch(path)
     if match:
         drive = match.group(1).upper()
@@ -209,6 +248,15 @@ def windows_path(value: str, field: str) -> str:
 ALLOWED_ROOTS_ENV: Final = "ORIGIN_PRO_MCP_ALLOWED_ROOTS"
 
 
+_client_roots = threading.local()
+
+
+def set_client_write_roots(raw: str | None) -> None:
+    """Use the calling client's ``ORIGIN_PRO_MCP_ALLOWED_ROOTS`` value on this
+    thread instead of this process's own (None = the process's own)."""
+    _client_roots.raw = raw
+
+
 def _norm_path(p: str) -> str:
     return os.path.normcase(os.path.realpath(os.path.abspath(p)))
 
@@ -217,7 +265,9 @@ def allowed_write_roots() -> list:
     """Folders this server may WRITE into, from ``ORIGIN_PRO_MCP_ALLOWED_ROOTS``
     (separated by ``;`` or newlines — not ``:``, which is part of a drive
     letter). Empty list = unrestricted (the default, backward compatible)."""
-    raw = os.environ.get(ALLOWED_ROOTS_ENV, "")
+    raw = getattr(_client_roots, "raw", None)
+    if raw is None:
+        raw = os.environ.get(ALLOWED_ROOTS_ENV, "")
     roots = []
     for part in re.split(r"[;\r\n]", raw):
         p = part.strip().strip('"').strip()

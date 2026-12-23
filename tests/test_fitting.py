@@ -197,3 +197,42 @@ def test_linear_fit():
     r = get_lt_var("fitlr.r")
     r2 = r * r
     assert r2 > 0.99
+
+
+def test_line_fit_with_y_errors_is_weighted(fake_origin):
+    """fitlr has no error column, so it silently ignored y_error_col."""
+    from origin_pro_mcp.tools.fitting import curve_fit
+
+    fake_origin.lt_vars["__mcpread"] = 1.0
+    curve_fit("Book1", "Sheet1", 1, 2, function="line", y_error_col=3)
+    assert not any("fitlr" in c for c in fake_origin.executed)
+    nlbegin = [c for c in fake_origin.executed if c.startswith("nlbegin")]
+    assert nlbegin and "(1,2,3)" in nlbegin[0] and " weight:=ins " in nlbegin[0]
+
+
+def test_line_fit_without_errors_keeps_the_fast_path(fake_origin):
+    from origin_pro_mcp.tools.fitting import curve_fit
+
+    curve_fit("Book1", "Sheet1", 1, 2, function="line")
+    assert any("fitlr" in c for c in fake_origin.executed)
+
+
+def test_line_fit_names_its_x_column(fake_origin):
+    """With only Y given, Origin chose the X column itself."""
+    from origin_pro_mcp.tools.fitting import curve_fit
+
+    curve_fit("Book1", "Sheet1", 3, 4, function="line")
+    assert "fitlr iy:=[Book1]Sheet1!(3,4);" in fake_origin.executed
+
+
+@pytest.mark.parametrize("peaks", [1, 2])
+def test_fit_report_does_not_open_a_dialog(fake_origin, peaks):
+    """"Do you want to switch to the report sheet?" blocked Origin until
+    somebody clicked."""
+    from origin_pro_mcp.tools.fitting import curve_fit
+
+    fake_origin.lt_vars["__mcpread"] = 1.0
+    curve_fit("Book1", "Sheet1", 1, 2, function="gauss", peaks=peaks,
+              plot_on_graph="Graph1")
+    end = fake_origin.executed.index("type -mb 0; nlend output:=1;")
+    assert fake_origin.executed[end + 1] == "type -me;"

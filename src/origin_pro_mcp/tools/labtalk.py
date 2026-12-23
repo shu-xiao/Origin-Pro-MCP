@@ -31,92 +31,54 @@ def _translate_missing(value):
 @mcp.tool()
 def run_labtalk(script: str, confirm: bool = False, capture: list[str] | None = None,
                 timeout: float = 0.0, window: str = "") -> str:
-    """Execute a LabTalk script in Origin Pro — the universal escape hatch.
+    """Execute a LabTalk script in Origin — for operations no typed tool covers.
 
-    Use this for any Origin operation not covered by other tools. LabTalk is
-    Origin's built-in scripting language. Most operations (data, plotting,
-    styling, save, saveAs, open, expGraph, file, etc.) run freely.
+    LabTalk is Origin's built-in scripting language. Most commands run freely.
+    Commands that can touch files, the project, or the system (e.g. `doc -s`/
+    `doc -n`, `del`/`delete`, `win -c`/`-cd`/`-ct`, `system.`/`system(`,
+    `run.section`/`run -*`, `dll`, `dde`, `getfilename`, `getsavename`,
+    `label -r`) need `confirm=True`; without it the script is NOT executed and
+    the message names the command. Text in strings and comments never counts.
 
-    A narrow confirm gate protects a few real command tokens that can touch
-    files, the project, or the system (e.g. `doc -s`/`doc -n`, `del`/`delete`,
-    `win -c`/`-cd`/`-ct`, `system.`/`system(`, `run.section`/`run -*`, `dll`,
-    `dde`, `getfilename`, `getsavename`, `label -r`). Keywords inside string
-    literals or comments never trigger the gate. When a gated token is present
-    and `confirm` is False, the script is NOT executed and a message naming the
-    token is returned; re-call with `confirm=True` to run it anyway.
+    Reading values: `type`/`print` output cannot be read back. Assign the value
+    to an (untyped) variable and name it in `capture`, with a `$` suffix for
+    strings: `run_labtalk("stats col(1); mean = stats.mean;", capture=["mean"])`.
 
-    Observability: LabTalk's `type`/`print` output cannot be read back over
-    COM, so to inspect a computed value assign it to an (untyped) LabTalk
-    variable inside `script` and name it in `capture` — e.g.
-    `run_labtalk("stats col(1); mean = stats.mean;", capture=["mean"])`.
-    The variables' values are read back after the script runs and returned as
-    JSON. Use a `$` suffix for string variables (e.g. `capture=["name$"]`).
+    If a script with 2+ top-level statements fails as a whole, it is retried
+    statement by statement and each outcome is reported, so it CAN be partially
+    applied, and statements that already ran run again (harmless for
+    `layer.x.from=1`). A script with a command that adds something on every run
+    (`newsheet`, `impasc`, `plotxy`, `win -t`, `+=`, ...) is NOT retried: check
+    what the first pass created before sending the rest again.
 
-    Statement-level retry on failure: Origin can fail a whole multi-statement
-    script (e.g. 3+ `layer.*` statements) with "Executed with errors" while
-    applying nothing, and give no indication which statement was the
-    problem. When the whole-script Execute fails and the script has 2+
-    top-level statements, this function automatically retries it
-    statement-by-statement and reports each statement's outcome. Because the
-    retry executes each statement as its own command, it CAN partially apply
-    a script that failed as a whole — this is intentional: it reproduces the
-    field-verified workaround of manually splitting a failing script into
-    2-3 statement chunks, so the statements Origin can run still take
-    effect. A single-statement script that fails is reported as before, with
-    no retry. Caveat: if the whole-script pass DID apply some statements
-    before failing, the retry re-runs them — harmless for idempotent
-    assignments (`layer.x.from=1`). A script holding a command known to add
-    something on every run (`newsheet`, `impasc`, `plotxy`, `win -t`, `+=`,
-    ...) is therefore NOT retried; the message says so. Check what the first
-    pass created before sending the remaining statements again.
-
-    GOTCHA — active window: `layer.*`, `col()`, `%C`, and similar unqualified
-    references all target the ACTIVE window, not necessarily the graph/sheet
-    you mean. Pass `window=<name>` to activate that window FIRST (uses the
-    same COM activation route that works on loaded graphs, unlike bare
-    `win -a`), or prefer the typed tools (they take `graph_name`/`book_name`
-    explicitly and never depend on window activation state).
-
-    SAFETY-CRITICAL shortlist (Origin 2020, probe-confirmed — read
-    `get_skill('labtalk-gotchas')` for the full ledger, evidence, and recipes):
-      * NEVER combine multiple `-flag`s in one `set` command (e.g. `-c` +
-        `-cf`) — silently corrupts the plot (color to black, or blank symbol).
-      * NEVER write `layer.x2.majorTicks` / `layer.y2.majorTicks` — wipes the
-        NUMBER LABELS on ALL FOUR axes, not just the opposite side.
-      * `-w` (line width) units differ from error-bar `-erw`/`-erwc` (points).
-      * `layer.*`/`col()` hit the ACTIVE window — use `window=` above, or a
-        typed tool.
-      * A raw `set`/`layer.*` command right after `create_graph`/`plotxy`
-        can silently no-op for the first 1-3 calls (settle race) — prefer a
-        typed tool, or expect to retry.
-    Full gotcha ledger + unit/symbol tables: `get_skill('labtalk-gotchas')`.
+    Traps (Origin 2020; read `get_skill('labtalk-gotchas')` before a non-trivial
+    script):
+      * `layer.*`, `col()`, `%C` act on the ACTIVE window. Pass `window=<name>`,
+        or use a typed tool.
+      * NEVER combine `-flag`s in one `set` command (e.g. `-c` + `-cf`): it
+        silently corrupts the plot (black color or blank symbol).
+      * NEVER write `layer.x2.majorTicks` / `layer.y2.majorTicks`: it wipes the
+        number labels on ALL FOUR axes.
+      * Line width `-w` and error-bar `-erw`/`-erwc` (points) use different units.
+      * The first 1-3 raw `set`/`layer.*` commands after `create_graph`/`plotxy`
+        can silently do nothing: prefer a typed tool, or retry.
 
     Args:
         script: LabTalk script to execute
-        confirm: Set True to run a script that uses a gated command token
-        capture: Optional list of LabTalk variable names to read back after
-                 the script runs. When given, the result is a JSON object
-                 {"status", "script", "values"}. A numeric value Origin can't
-                 actually supply (its missing-property sentinel) is returned
-                 as the string "missing" instead of a raw unreadable float.
-        timeout: Optional per-call dispatch budget in seconds for this one
-                 script. 0 (default) uses the daemon's configured dispatch
-                 timeout. A positive value bounds this call even when the
-                 global dispatch timeout is off; on overrun the daemon force-
-                 resets the wedged session and returns an actionable error.
-        window: Optional window name to activate before running the script —
-                use this when `script` relies on the active window (`layer.*`,
-                `col()`, `%C`, ...) and you are not sure it is already active.
-                "" (default) runs the script against whatever is currently
-                active, unchanged.
+        confirm: True runs a script that uses a gated command
+        capture: Variable names to read back after the script. The result is
+                 then JSON {"status", "script", "values"}; a value Origin cannot
+                 supply is "missing".
+        timeout: Seconds allowed for this call, even when the global dispatch
+                 timeout is off; on overrun the stuck session is reset and an
+                 error returned. 0 (default) = the configured dispatch timeout.
+        window: Window to activate first (works on loaded graphs too, unlike
+                bare `win -a`). "" (default) = whatever is active.
 
     Returns:
-        Success/failure message, or an actionable not-executed message when a
-        gated token is present and confirm is False. When `capture` is given,
-        a JSON object with the executed status and the captured variable
-        values. On a whole-script failure with 2+ top-level statements, a
-        statement-level retry report is appended to the message (or added as
-        "statement_results" in the JSON when `capture` is given).
+        Success/failure message, or the JSON described under `capture`. A
+        statement-level retry report is appended to the message, or added as
+        "statement_results" in the JSON.
     """
     if window:
         safe_window = labtalk_name(window, "window")

@@ -495,3 +495,17 @@ def test_set_legend_hide_raises_on_execute_failure(fake_origin):
     fake_origin.execute_results["legend.show"] = False
     with pytest.raises(ValueError, match="Could not hide the legend"):
         set_legend("Graph1", visible=False)
+
+
+def test_resized_title_keeps_its_center_and_bottom(fake_origin, monkeypatch):
+    """A new font size kept the top-left corner, so a larger title slid to the
+    right and over the frame."""
+    from origin_pro_mcp.tools import style as S
+
+    monkeypatch.setattr(S, "_verify_text_fsize", lambda *args: None)
+    S.set_graph_font("Graph1", target="title", font_size=40)
+    done = fake_origin.executed
+    size = next(i for i, s in enumerate(done) if "title.fsize = 40" in s)
+    before = next(i for i, s in enumerate(done) if "__mcp_tc = title.left" in s)
+    after = next(i for i, s in enumerate(done) if "title.left = __mcp_tc" in s)
+    assert before < size < after

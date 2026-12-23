@@ -110,3 +110,15 @@ def test_server_instructions_name_only_bundled_skills():
     names = {s["name"] for s in discover_skills()}
     mentioned = set(re.findall(r"`([a-z0-9-]+)`", SERVER_INSTRUCTIONS))
     assert mentioned and mentioned <= names
+
+
+def test_schemas_carry_no_generated_titles():
+    import json
+
+    from origin_pro_mcp import shim
+
+    server = shim.build_shim_server(shim.ShimClient(heartbeat_interval=0))
+    tools = server._tool_manager._tools
+    assert '"title": "' not in json.dumps([t.parameters for t in tools.values()])
+    # A parameter that is itself called title stays.
+    assert "title" in tools["create_graph"].parameters["properties"]

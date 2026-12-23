@@ -32,6 +32,7 @@ from typing import Callable, Optional
 from . import autosave as _autosave
 from . import origin_install
 from .autosave import AutosavePolicy
+from .labtalk_safe import set_client_write_roots
 from .origin_connection import (
     clear_session_origin, get_origin, get_remembered_project_path,
     mark_session_attached, park_session_origin,
@@ -71,6 +72,9 @@ EMPTY_CLOSE_WAIT_DEFAULT: float = 3.5
 # button (Origin refuses to close while a COM client holds it). The next tool
 # call reconnects. 0 disables. env: ORIGIN_PRO_MCP_IDLE_RELEASE
 IDLE_RELEASE_DEFAULT: float = 120.0
+# How often the watchdog and the monitor look at their deadlines (seconds). All
+# deadlines are whole seconds, so a shorter tick only costs idle CPU.
+MONITOR_TICK: float = 0.25
 # LabTalk string that marks which Origin a released session must return to.
 _RELEASE_TOKEN_VAR = "_opm_release_tok$"
 
@@ -255,6 +259,9 @@ class Session:
         self.saved_recovery_path: Optional[str] = None
         self.reaping: bool = False  # set once a reap has COMMITTED (stage 1)
         self._start_error: Optional[BaseException] = None
+        self._abandoned = False  # set by force_close
+        # The client's ORIGIN_PRO_MCP_ALLOWED_ROOTS; None if it sent none.
+        self.write_roots: Optional[str] = None
         # S1 runtime modal-dialog handling: the watchdog thread (started once the
         # PID is known) records dialogs here so the dispatch-timeout path can name
         # the exact dialog instead of returning a bare timeout the agent
@@ -319,6 +326,12 @@ class Session:
             set_session_release_hook(self._release_instance)
             mark_session_attached(self.attached)
             self.pid = self._resolve_pid(self.instance)
+            if self._abandoned:
+                # start() gave up while Origin was still launching: nobody will
+                # ever use this one, so do not leave its window behind.
+                self._close_if_empty()
+                clear_session_origin()
+                return
             self._ready.set()
             self._start_dialog_watchdog()
             try:
@@ -344,11 +357,12 @@ class Session:
                             if on_done is not None:
                                 on_done()
                         break  # the session is reaped; the worker exits
-                    request_id, name, kwargs, reply_fn = item
-                    reply_fn(self._dispatch(request_id, name, kwargs))
+                    request_id, name, kwargs, reply_fn, on_start = item
+                    if on_start is None or on_start():
+                        reply_fn(self._dispatch(request_id, name, kwargs))
                     # Drop the finished call's references (reply closures, a
                     # caught exception's frames) so none outlives the call.
-                    del item, kwargs, reply_fn
+                    del item, kwargs, reply_fn, on_start
                     self._last_call = time.monotonic()
             finally:
                 self._stop_dialog_watchdog()
@@ -730,6 +744,7 @@ class Session:
 
     def _dispatch(self, request_id: str, name: str, kwargs: dict) -> dict:
         try:
+            set_client_write_roots(self.write_roots)
             fn = self._registry.get(name)
             if fn is None:
                 raise KeyError(f"unknown tool: {name!r}")
@@ -770,6 +785,8 @@ class Session:
         policy = self._autosave_policy
         if policy is None or not policy.enabled:
             return None
+        if self.attached:
+            return None  # the user's own Origin: when to save is their decision
         try:
             origin = get_origin()
         except Exception:
@@ -783,6 +800,9 @@ class Session:
             remembered = get_remembered_project_path()
         except Exception:
             pass
+        if name == "load_project" and _autosave.reloads_open_project(
+                origin, remembered, kwargs.get("file_path")):
+            return None  # going back to the saved file: do not overwrite it
         ok = False
         try:
             ok = _autosave.save_in_place(origin, remembered)
@@ -814,6 +834,7 @@ class Session:
             return  # released while idle: get_origin would launch a second one
         if not self._has_work.has_work:
             return  # nothing worth protecting yet
+        set_client_write_roots(self.write_roots)
         try:
             origin = get_origin()
         except Exception:
@@ -833,8 +854,11 @@ class Session:
         self._queue.put(self._SNAPSHOT)
 
     def submit(self, request_id: str, name: str, kwargs: dict,
-               reply_fn: ReplyFn) -> None:
-        self._queue.put((request_id, name, kwargs, reply_fn))
+               reply_fn: ReplyFn,
+               on_start: Optional[Callable[[], bool]] = None) -> None:
+        """Queue one call. ``on_start`` runs on the worker right before it; the
+        call is skipped, without a reply, if that returns False."""
+        self._queue.put((request_id, name, kwargs, reply_fn, on_start))
 
     def stop(self, join_timeout: float = 5.0) -> None:
         self._queue.put(self._STOP)
@@ -845,11 +869,14 @@ class Session:
 
         Signals the worker to stop and closes the instance if one exists, so a
         start-timeout/start-failure never leaks an untracked Origin process. It
-        never joins (the worker may be wedged in the factory).
+        never joins (the worker may be wedged in the factory; it then closes
+        the instance itself once it has one). The user's own Origin (attach
+        mode) is never closed.
         """
+        self._abandoned = True
         self._queue.put(self._STOP)
         inst = self.instance
-        if inst is None:
+        if inst is None or self.attached:
             return
         for closer in ("Exit", "Close"):
             fn = getattr(inst, closer, None)
@@ -1216,7 +1243,8 @@ def write_lockfile(path: str, port: int, token: str, pid: int,
     any instant — then atomically renamed into place.
     """
     data = {"port": port, "token": token, "pid": pid,
-            "child_pids": list(child_pids)}
+            "child_pids": list(child_pids),
+            "answers_ping": True}  # see shim._probe
     tmp = f"{path}.{os.getpid()}.tmp"
     if sys.platform == "win32":
         with open(tmp, "w") as fh:
@@ -1545,7 +1573,9 @@ class Daemon:
         # Grace after the soft dispatch timeout before the wedged session's
         # Origin is force-killed; during it the client is told to intervene.
         self._dispatch_kill_grace: float = 0.0
-        self._dispatch_tickets: dict[str, dict] = {}
+        # session id -> request id -> ticket. A session can have several calls:
+        # one running and others queued behind it.
+        self._dispatch_tickets: dict[str, dict[str, dict]] = {}
         self._dispatch_lock = threading.Lock()
         # Proactive periodic autosave: interval (0=off) + per-session last-snapshot.
         self._autosave_policy: Optional[AutosavePolicy] = None
@@ -1669,7 +1699,7 @@ class Daemon:
 
         # Startup sweep: reclaim orphans recorded by a crashed prior daemon
         # BEFORE we overwrite its lockfile. PID-authoritative, COM-free.
-        self._startup_sweep(lockfile_path, is_alive or default_is_alive)
+        self._startup_sweep(lockfile_path)
 
         self.token = secrets.token_hex(16)
         self._server = TcpServer(self.token, host=host, port=port)
@@ -1710,8 +1740,7 @@ class Daemon:
     def running(self) -> bool:
         return self._running
 
-    def _startup_sweep(self, lockfile_path: str,
-                       is_alive: Callable[[int], bool]) -> None:
+    def _startup_sweep(self, lockfile_path: str) -> None:
         # DEFAULT: preserve leftover Origins so a restart never auto-destroys a
         # user's project (they detach on graceful reap and survive a daemon
         # kill). Only force-kill leftovers when ORIGIN_PRO_MCP_SWEEP_ORPHANS=1.
@@ -1731,8 +1760,7 @@ class Daemon:
         for pid in read_spawned_pids(self._spawn_log_path):
             recorded.add(pid)
         # Only kill PIDs that are actually LIVE Origin processes, so a recycled
-        # PID can never take down an unrelated process. On non-Windows/tests
-        # _origin_process_pids() is empty and we fall back to ``is_alive``.
+        # PID can never take down an unrelated process.
         try:
             live_origins = _origin_process_pids()
         except Exception:
@@ -1741,8 +1769,7 @@ class Daemon:
             try:
                 if not pid or pid == os.getpid():
                     continue
-                kill = (pid in live_origins) if live_origins else is_alive(pid)
-                if kill:
+                if pid in live_origins:
                     self._terminate(pid)
             except Exception:
                 pass
@@ -1754,9 +1781,10 @@ class Daemon:
         """COMMIT a two-stage reap of ``session_id`` (idempotent, non-blocking).
 
         Arms the watchdog (stage 2) at ``reap_grace`` from now, then enqueues the
-        graceful save/close (stage 1) onto the session's OWN worker thread. This
-        method never waits on that worker — if it wedges, the watchdog force-kills
-        the recorded PID and frees the slot regardless.
+        graceful detach or save/close (stage 1) onto the session's OWN worker
+        thread. This method never waits on that worker: past the grace the
+        watchdog frees the slot regardless, and with
+        ``ORIGIN_PRO_MCP_REAP_CLOSE=1`` it also force-kills the recorded PID.
 
         Once committed the session is marked ``reaping`` so a reconnect can no
         longer reuse it (``Pool.acquire`` then mints a fresh one). The cancelable
@@ -1780,7 +1808,11 @@ class Daemon:
             self._reaping[session_id] = session
         # An unknown PID stays None here -> the watchdog skips the kill but
         # still frees the slot. NEVER substitute os.getpid().
-        pid = session.pid
+        # Detach mode (the default) promises to leave the window and its unsaved
+        # edits alone, so it never kills either: the worker may just be busy
+        # with a long call, and it runs the queued reap when that ends. A call
+        # that really hangs is still ended by its own dispatch deadline.
+        pid = session.pid if _reap_close_enabled() else None
         if self._watchdog is not None:
             self._watchdog.arm(session_id, pid,
                                self._clock() + self._reap_grace)
@@ -1796,7 +1828,8 @@ class Daemon:
         self._finish_reap(session_id)
 
     def _on_watchdog_reap(self, session_id: str, _pid: int) -> None:
-        """Stage 2 fired (worker wedged): the PID was killed; free the slot."""
+        """Stage 2 fired (worker busy or wedged): free the slot. The PID was
+        killed only with ``ORIGIN_PRO_MCP_REAP_CLOSE=1``."""
         self._finish_reap(session_id)
 
     def _finish_reap(self, session_id: str) -> None:
@@ -2156,6 +2189,8 @@ class Daemon:
                 conn = self._server.accept()
             except OSError:
                 break  # server socket closed during shutdown
+            except Exception:  # noqa: BLE001 - one bad peer must not end the loop
+                continue
             if conn is None:
                 continue  # bad token / failed handshake
             with self._conns_lock:
@@ -2197,6 +2232,9 @@ class Daemon:
             self._mark_live(session_id, conn)  # cancel a pending reap
             self._touch(session_id)            # liveness backstop
             return True
+        if ftype == "ping":  # a client checking that this really is the daemon
+            conn.send_frame({"type": "pong"})
+            return True
         if ftype != "request":
             return True
         request_id = frame.get("request_id")
@@ -2208,6 +2246,8 @@ class Daemon:
             self._mark_live(session_id, conn)  # a request implies liveness
             attach_req = bool(frame.get("attach"))
             session = self._pool.acquire(session_id, attach=attach_req)
+            if isinstance(frame.get("allowed_roots"), str):
+                session.write_roots = frame["allowed_roots"]
             # First request for this session this generation: compose the
             # one-shot lifecycle notice and record the ledger entry.
             self._maybe_mint_notice(session_id, session, attach_req)
@@ -2237,9 +2277,14 @@ class Daemon:
         (most likely a modal dialog) and to go dismiss it — the session is left
         ALIVE so the call recovers on its own once the user frees Origin.
 
-        Phase 2 (hard, at ``dispatch_timeout + dispatch_kill_grace``): a
-        ``dispatch`` deadline armed with the real PID force-kills Origin as a
-        last resort and :meth:`_on_dispatch_timeout` discards the session.
+        Phase 2 (hard, at ``dispatch_timeout + dispatch_kill_grace`` after the
+        call STARTS): a ``dispatch`` deadline armed with the real PID force-kills
+        Origin as a last resort and :meth:`_on_dispatch_timeout` discards the
+        session.
+
+        Each call has its own deadlines, so a call queued behind a hung one
+        neither replaces that one's protection nor loses its own. A call still
+        queued at its soft budget is cancelled: its client gives up on it.
 
         The reply disarms both deadlines, so a normal completion (including a
         recovery after the warning) never kills anything. ``dispatch_kill_grace``
@@ -2259,37 +2304,59 @@ class Daemon:
             return
         grace = self._dispatch_kill_grace if self._dispatch_kill_grace > 0 else 0.0
         ticket = {"conn": conn, "request_id": request_id, "done": False,
-                  "answered": False, "timeout": timeout, "grace": grace}
+                  "answered": False, "timeout": timeout, "grace": grace,
+                  "session": session, "started": False,
+                  # One pair of deadlines per call (id() is unique while the
+                  # ticket lives; request ids come from the client).
+                  "warn": f"dispatch-warn:{id(session)}:{request_id}",
+                  "kill": f"dispatch:{id(session)}:{request_id}"}
         with self._dispatch_lock:
-            self._dispatch_tickets[session_id] = ticket
+            self._dispatch_tickets.setdefault(session_id, {})[request_id] = ticket
 
-        def _reply(response, sid=session_id, tk=ticket):
+        def _start() -> bool:
+            # On the worker, right before the call runs. Arming here, not at
+            # submit, gives a queued call its full time.
             with self._dispatch_lock:
-                already = tk["answered"]
-                tk["done"] = True
-                tk["answered"] = True
-                if self._dispatch_tickets.get(sid) is tk:
-                    self._dispatch_tickets.pop(sid, None)
+                if ticket["done"]:
+                    return False  # cancelled while queued
+                ticket["started"] = True
+            self._watchdog.arm(
+                session_id, session.pid, self._clock() + timeout + grace,
+                reason=ticket["kill"],
+                callback=lambda sid, pid: self._on_dispatch_timeout(sid, pid, ticket))
+            return True
+
+        def _reply(response):
+            with self._dispatch_lock:
+                already = ticket["answered"]
+                self._close_ticket_locked(session_id, ticket)
             # Always disarm BOTH deadlines: the call finished (or recovered after
             # a warning), so neither the notify nor the kill should fire.
-            if self._watchdog is not None:
-                self._watchdog.disarm(sid, reason="dispatch")
-                self._watchdog.disarm(sid, reason="dispatch-warn")
+            self._watchdog.disarm(session_id, reason=ticket["kill"])
+            self._watchdog.disarm(session_id, reason=ticket["warn"])
             if not already:
                 self._safe_send(conn, response)
 
         # Arm BEFORE submit so a fast reply always disarms an already-armed
-        # deadline (never a stale one armed after completion). Arm the soft warn
-        # FIRST so that if a clock jump makes both deadlines due in one watchdog
-        # tick, the (insertion-ordered) warn is processed before the hard kill.
-        now = self._clock()
+        # deadline (never a stale one armed after completion). It also comes
+        # before the kill deadline, so that if a clock jump makes both due in one
+        # watchdog tick, the (insertion-ordered) warn is processed first.
         if grace > 0:
             # Soft notify: pid=None => the watchdog will NOT kill, only warn.
-            self._watchdog.arm(session_id, None, now + timeout,
-                               reason="dispatch-warn", callback=self._on_dispatch_warn)
-        self._watchdog.arm(session_id, session.pid, now + timeout + grace,
-                            reason="dispatch", callback=self._on_dispatch_timeout)
-        session.submit(request_id, name, kwargs, _reply)
+            self._watchdog.arm(
+                session_id, None, self._clock() + timeout, reason=ticket["warn"],
+                callback=lambda sid, _pid: self._on_dispatch_warn(sid, ticket))
+        session.submit(request_id, name, kwargs, _reply, _start)
+
+    def _close_ticket_locked(self, session_id: str, ticket: dict) -> None:
+        """Mark a call finished and forget it (caller holds ``_dispatch_lock``)."""
+        ticket["done"] = True
+        ticket["answered"] = True
+        calls = self._dispatch_tickets.get(session_id, {})
+        if calls.get(ticket["request_id"]) is ticket:
+            del calls[ticket["request_id"]]
+        if not calls:
+            self._dispatch_tickets.pop(session_id, None)
 
     def _dialog_note(self, session_id: str) -> Optional[str]:
         """A DEFINITIVE description of the modal dialog blocking ``session_id``,
@@ -2308,32 +2375,39 @@ class Daemon:
         title = event.get("title") or "(untitled)"
         if event.get("dismissed"):
             return (f"Origin was blocked by a modal dialog titled '{title}', which "
-                    "the daemon AUTO-DISMISSED — retry the call.")
+                    "the daemon AUTO-DISMISSED.")
         return (f"Origin is blocked by a modal dialog titled '{title}' and "
                 "auto-dismiss is OFF — switch to the Origin window and "
                 "close/confirm it; the operation then finishes on its own.")
 
-    def _on_dispatch_warn(self, session_id: str, pid: Optional[int]) -> None:
+    def _on_dispatch_warn(self, session_id: str, ticket: dict) -> None:
         """Soft dispatch-timeout handler (watchdog thread; NO kill happened — the
         deadline was armed with pid=None). Tell the client Origin looks wedged
         and to dismiss any modal dialog, then leave the session alive so the call
         recovers if the user frees Origin. The hard 'dispatch' deadline stays
-        armed as the last-resort kill."""
+        armed as the last-resort kill. A call that has not started is cancelled
+        instead, so it cannot run later behind the client's back."""
         note = self._dialog_note(session_id)
         with self._dispatch_lock:
-            ticket = self._dispatch_tickets.get(session_id)
-            if ticket is None or ticket["answered"]:
+            if ticket["answered"]:
                 return
+            queued = not ticket["started"]
+            if queued:
+                self._close_ticket_locked(session_id, ticket)
             ticket["answered"] = True  # the client is answered once, here
-            conn = ticket["conn"]
-            request_id = ticket["request_id"]
-            soft = ticket.get("timeout", self._dispatch_timeout)
-            grace = ticket.get("grace", 0.0)
-        if note is not None:
+        conn, request_id = ticket["conn"], ticket["request_id"]
+        soft, grace = ticket["timeout"], ticket["grace"]
+        if queued:
+            error = (f"This call did NOT run: for {soft:.0f}s it waited for an "
+                     f"earlier call in this session, which is still running."
+                     f"{' ' + note if note else ''} Wait for that one to finish, "
+                     "then call this again.")
+        elif note is not None:
             # Definitive: the watchdog saw (and usually already closed) the exact
             # dialog. No "most likely" hedging — name it so the agent acts right.
-            error = (f"Origin has not responded for {soft:.0f}s. {note} If Origin "
-                     f"stays stuck it is force-reset (restarted) in about "
+            error = (f"Origin has not responded for {soft:.0f}s. {note} The call "
+                     "is still running and may yet finish: check the result "
+                     f"before you repeat it. If Origin stays stuck it is force-reset (restarted) in about "
                      f"{grace:.0f}s and unsaved changes in this session may be lost.")
         else:
             error = (
@@ -2341,7 +2415,8 @@ class Daemon:
                 "showing a MODAL DIALOG (e.g. 'Get MiKTeX Path', a font or import "
                 "prompt, or an error box) that blocks all automation. Switch to the "
                 "Origin window and close/confirm any open dialog: the operation "
-                "then finishes on its own and this session keeps working. If Origin "
+                "then finishes on its own and this session keeps working, so "
+                "check the result before you repeat the call. If Origin "
                 f"stays stuck it is force-reset (restarted) in about {grace:.0f}s "
                 "and unsaved changes in this session may be lost.")
         self._safe_send(conn, {
@@ -2349,7 +2424,8 @@ class Daemon:
             "result": None, "error": error,
         })
 
-    def _on_dispatch_timeout(self, session_id: str, pid: Optional[int]) -> None:
+    def _on_dispatch_timeout(self, session_id: str, pid: Optional[int],
+                             ticket: dict) -> None:
         """Hard dispatch-deadline handler (runs on the watchdog thread; the Origin
         PID was already force-killed before this call). Discard the wedged session
         so a reconnect mints a fresh one, and reply the client ONLY if the soft
@@ -2358,18 +2434,33 @@ class Daemon:
         # removes it from the pool, after which the watchdog history is gone).
         note = self._dialog_note(session_id)
         with self._dispatch_lock:
-            ticket = self._dispatch_tickets.pop(session_id, None)
-            if ticket is None:
+            if ticket["done"]:
                 return
             answered = ticket["answered"]
-            ticket["done"] = True
-            ticket["answered"] = True
-            conn = ticket["conn"]
-            request_id = ticket["request_id"]
-            budget = ticket.get("timeout", self._dispatch_timeout)
+            self._close_ticket_locked(session_id, ticket)
+            # Calls queued behind it in the same session will not run either.
+            waiting = [t for t in self._dispatch_tickets.get(session_id, {}).values()
+                       if t["session"] is ticket["session"]]
+            unanswered = [t for t in waiting if not t["answered"]]
+            for other in waiting:
+                self._close_ticket_locked(session_id, other)
+        for other in waiting:
+            self._watchdog.disarm(session_id, reason=other["warn"])
+        for other in unanswered:
+            self._safe_send(other["conn"], {
+                "type": "response", "request_id": other["request_id"], "ok": False,
+                "result": None,
+                "error": ("This call did NOT run: an earlier call in this session "
+                          "hung, and its Origin was reset. Check the project, then "
+                          "call this again."),
+            })
+        conn, request_id = ticket["conn"], ticket["request_id"]
+        budget = ticket["timeout"]
         # Discard the wedged session so its slot frees and a fresh one is minted.
         if self._pool is not None:
-            existing = self._pool.get(session_id)
+            # The hung session itself: after a reap, a reconnected client may
+            # already hold a new session under the same id.
+            existing = ticket["session"]
             if existing is not None:
                 existing.reaping = True
                 # The PID is already dead, so the wedged COM call unblocks and
@@ -3116,6 +3207,7 @@ def main(argv: Optional[list] = None) -> int:
                         dispatch_kill_grace=dispatch_kill_grace,
                         autosave_interval=autosave_interval,
                         autosave_policy=autosave_policy,
+                        monitor_tick=MONITOR_TICK,
                         attach_factory=attach_factory,
                         attach_get_pid=_attach_get_pid,
                         dialog_watchdog_factory=dialog_watchdog_factory,

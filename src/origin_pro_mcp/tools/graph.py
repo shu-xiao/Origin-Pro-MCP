@@ -16,19 +16,21 @@ from ..origin_connection import (
 )
 from ..labtalk_safe import (
     labtalk_choice,
+    labtalk_label,
     labtalk_name,
-    labtalk_text,
+    literal_percent,
     validate_text_escapes,
     positive_column,
     positive_int,
+    require_writable_path,
     windows_path,
-    writable_path,
 )
 from .style_helpers import (
     acquire_graph_layer,
     get_plot_info,
     graph_layer_execute,
     read_layer_value,
+    set_graph_title,
     settle_new_plots,
     verify_layer_value,
 )
@@ -79,7 +81,7 @@ def _designate_error_column(book: str, sheet: str, col: int) -> None:
     execute_labtalk(f"wks.col{col}.type = 3;")
 
 
-def export_graph_to_file(graph_name: str, file_path: str, format: str = "png") -> str:
+def export_graph_to_file(graph_name: str, file_path: str, format: str = "") -> str:
     """Export one graph directly to a file. Shared by export tools.
 
     Writes the file via Origin's expGraph X-Function with NO clipboard, so
@@ -155,10 +157,7 @@ def create_graph(
 
     def _set_title():
         if title:
-            execute_labtalk(
-                f"label -n title -s {labtalk_text(title, 'title')}; "
-                "title.x = 50; title.y = 95;"
-            )
+            set_graph_title(name, title)
 
     # --- XYZ plots: contour (2D) and 3d_scatter (OpenGL), via plotxyz ---
     if safe_plot_type in _XYZ_TYPES:
@@ -411,18 +410,12 @@ def set_error_bars(
     err_col: int,
     direction: str = "y",
 ) -> str:
-    """Attach error bars to an EXISTING plot from an error column, in place.
+    """Attach error bars from a worksheet column to an EXISTING plot.
 
-    Uses Origin's `set <err> -o <y>` idiom: the error column is plotted into the
-    layer, SETTLED (the missing settle after this plotxy is what silently broke
-    the attach — the reassignment and the column-type designation raced the new
-    plot and no-op'd), reassigned as error bars of the target Y plot, then
-    designated as an error column and the legend rebuilt — so no stray curve or
-    extra legend entry is left behind. The attach is VERIFIED by reading the
-    error column's designation back (and, for Y, confirming no extra data curve
-    survived); on failure the stray curve is removed and the tool raises instead
-    of reporting a false success. The error and Y columns must live in the same
-    sheet, and the target Y column must already be plotted on the graph.
+    The error and Y columns must be in the same sheet, and the Y column must
+    already be plotted on the graph. The column is designated as an error column
+    and the legend rebuilt, so no extra curve or legend entry is left. The result
+    is verified.
 
     Args:
         graph_name: Graph that already shows the Y plot
@@ -599,17 +592,15 @@ def _set_axis_labels_impl(
     safe_graph_name = labtalk_name(graph_name, "graph_name")
     activate_window(safe_graph_name, "graph_name")
     if x_label:
-        if not execute_labtalk(f"xb.text$ = {labtalk_text(x_label, 'x_label')};"):
+        if not execute_labtalk(f"xb.text$ = {labtalk_label(x_label, 'x_label')};"):
             msg = f"Could not set the x-axis label on {safe_graph_name}."
             raise ValueError(msg)
     if y_label:
-        if not execute_labtalk(f"yl.text$ = {labtalk_text(y_label, 'y_label')};"):
+        if not execute_labtalk(f"yl.text$ = {labtalk_label(y_label, 'y_label')};"):
             msg = f"Could not set the y-axis label on {safe_graph_name}."
             raise ValueError(msg)
     if title:
-        if not execute_labtalk(f"label -n title -s {labtalk_text(title, 'title')}; title.x = 50; title.y = 95;"):
-            msg = f"Could not set the title on {safe_graph_name}."
-            raise ValueError(msg)
+        set_graph_title(safe_graph_name, title)
     return f"Updated labels for {safe_graph_name}"
 
 
@@ -640,13 +631,13 @@ def _set_border_axis_title_impl(graph_name: str, side: str, label: str) -> str:
         obj, layer = "yr", 2
     else:  # top
         obj, layer = "xt", 1
-    safe = labtalk_text(label, "label")
+    safe = labtalk_label(label, "label")
     got = ""
     for attempt in range(3):
         execute_labtalk(f"win -a {safe_graph}; page.active={layer};")
         execute_labtalk(f"{obj}.text$ = {safe};")
         got = get_lt_str(f"{obj}.text$") or ""
-        if label in got:
+        if literal_percent(label) in got:
             return f"Set {side}-axis title on {safe_graph} (layer {layer})"
         if attempt < 2:
             time.sleep(0.3)
@@ -699,7 +690,7 @@ def _set_axis_range_impl(
 def _export_graph_impl(
     graph_name: str,
     file_path: str,
-    format: str = "png",
+    format: str = "",
 ) -> str:
     """Export a graph at the default ~1200px-wide size (aspect ratio kept).
 
@@ -713,17 +704,12 @@ def _export_graph_impl(
                    C:\\Users\\me\\fig1.png or /mnt/c/Users/me/fig1.png).
                    Missing directories are created.
         format: Output format. Raster: png, jpg, tif, bmp. Vector: pdf, eps,
-                emf. Used as the file extension when file_path has none.
+                emf. Empty = taken from file_path, else png.
 
     Returns:
         Path to exported file
     """
-    safe_format = labtalk_choice(format.lower(), EXPORT_FORMATS, "format")
-    path = writable_path(file_path, "file_path")
-    if not os.path.splitext(path)[1]:
-        path = f"{path}.{safe_format}"
-
-    out = export_graph_to_file(graph_name, path, format=safe_format)
+    out = export_graph_to_file(graph_name, file_path, format=format)
     size = os.path.getsize(out)
     return f"Exported to: {out} ({size} bytes)"
 
@@ -846,22 +832,15 @@ def add_second_y_axis(
         data_book, data_sheet: Source data
         x_col, y_col: Columns for the right-axis series (1-based)
         plot_type: scatter, line, line+symbol, column, bar, area
-        color: Optional "r,g,b" (each 0-255) — always this comma-separated
-            numeric form, unlike `set_plot_style`'s `color` (named, e.g.
-            "blue") vs. its separate `rgb` param. When given, the RIGHT axis
-            LINE (with its ticks) and the RIGHT tick-number LABELS are
-            colored to match — the dual-Y "right axis colored like its data"
-            convention. Leave empty to keep them black.
+        color: Optional "r,g,b" (each 0-255; not a color name). Colors the RIGHT
+            axis line, ticks, and tick labels, to match its data. Empty = black.
 
     Returns:
         Success message
 
-    The visible right axis is layer 2's ``y2`` (positional right) — NOT its
-    ``y``, which is a hidden LEFT axis and a silent-no-op trap. `color` above
-    sets the axis line + tick labels only; the right-axis TITLE is a separate
-    ``YR`` text object this tool does not touch. Full recipe (title text/
-    color/size, why ``layer.y.*``/``yl`` are traps here):
-    `get_skill('labtalk-gotchas')`.
+    The right-axis TITLE is not touched: set it with axis(op="labels",
+    axis="right"). To color or resize it, or to script the right axis (layer 2's
+    ``y2``, NOT its ``y``), see `get_skill('labtalk-gotchas')`.
     """
     safe_graph = labtalk_name(graph_name, "graph_name")
     safe_book = labtalk_name(data_book, "data_book")
@@ -1003,10 +982,31 @@ def _add_text_annotation_impl(
     require_graph(safe_graph)
     activate_window(safe_graph, "graph_name")
     execute_labtalk("layer1;")
-    if not execute_labtalk(f"label -p {float(x)} {float(y)} -n {safe_name} {text};"):
+    if not execute_labtalk(f"label -p {float(x)} {float(y)} -n {safe_name} {literal_percent(text)};"):
         msg = f"Could not add the annotation to {safe_graph}."
         raise ValueError(msg)
     return f"Added annotation '{text}' at ({x}, {y}) on {safe_graph}"
+
+
+def _export_target(file_path: str, format: str) -> tuple[str, str]:
+    """(final path, format) of an image export.
+
+    expGraph always writes the extension of its format, so the two must agree:
+    the format comes from the file name if none is given, and a name without an
+    image extension ("fig", "sample_1.5K") gets one."""
+    path = windows_path(file_path, "file_path")
+    root, ext = os.path.splitext(path)
+    ext = ext[1:].lower()
+    named = {"jpeg": "jpg", "tiff": "tif"}.get(ext, ext)
+    if named not in EXPORT_FORMATS:
+        named = ""
+        root = path
+    chosen = labtalk_choice((format or named or "png").lower(), EXPORT_FORMATS, "format")
+    if named and named != chosen:
+        msg = (f"file_path ends in .{ext} but format is '{chosen}'. Leave format out "
+               "to use the file's extension, or change one of them.")
+        raise ValueError(msg)
+    return f"{root}.{chosen}", chosen
 
 
 def _export_via_expgraph(
@@ -1014,7 +1014,7 @@ def _export_via_expgraph(
     file_path: str,
     *,
     width: int,
-    format: str = "png",
+    format: str = "",
 ) -> str:
     """Export one graph directly to an image file via Origin's expGraph.
 
@@ -1026,12 +1026,11 @@ def _export_via_expgraph(
     Raises ValueError with a friendly message on failure.
     """
     safe_graph = labtalk_name(graph_name, "graph_name")
-    safe_format = labtalk_choice(format.lower(), EXPORT_FORMATS, "format")
+    path, safe_format = _export_target(file_path, format)
     require_graph(safe_graph)
     activate_window(safe_graph, "graph_name")
-    path = writable_path(file_path, "file_path")
-    if not os.path.splitext(path)[1]:
-        path = f"{path}.{safe_format}"
+    # Check the final path, extension included, as in save_project.
+    require_writable_path(path, "file_path")
     out_dir = os.path.dirname(path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -1066,7 +1065,7 @@ def _export_graph_sized_impl(
     graph_name: str,
     file_path: str,
     width: int = 1200,
-    format: str = "png"
+    format: str = ""
 ) -> str:
     """Export a graph to an image at a chosen pixel WIDTH (expGraph).
 
@@ -1403,44 +1402,31 @@ def axis(
     Args:
         graph_name: Graph name.
         op: Which axis aspect to set:
-            - "labels": set an axis label. Uses `axis` ("x", "y", "both",
-              "right", or "top") and `label` (the text). "right" sets the
-              dual-Y right-axis title (requires a second Y layer from
-              add_second_y_axis — raises otherwise, never a false success);
-              "top" sets the top-axis title. Note: does not set the graph
-              title.
-            - "range": set an axis range. Uses `axis` plus `range_min`/
-              `range_max` (None = auto). With axis="both" the same range is
-              applied to X and Y.
-            - "scale": set an axis scale. Uses `axis` ("x" or "y") and `scale`
-              (linear, log10, ln, log2). By default the axis range is reset to
-              the data extent after the change (pass rescale=False to keep the
-              current range); range bounds are ACTUAL values, not exponents.
-            - "tick": set tick-mark style. Uses `axis` ("x", "y", "both",
-              "top", or "right" — "top"/"right" target ONLY the opposite-side
-              border axis (x2/y2), e.g. to strip its tick marks without
-              touching the bottom/left axis), `tick_direction` (in/out/both/
-              none, default in — "none" removes that side's tick MARKS when
-              present while always leaving its number labels alone (a default
-              closed frame may show few/no opposite-side marks, so the visible
-              change can be subtle); NEVER emits `majorTicks`, which
-              probe-confirmed wipes ALL axes' number labels), plus
-              `major_length` (default 8), `minor_count` (default 4),
-              `show_minor` (default True).
-            - "frame": close/open the frame (top+right border axes) and/or
-              set the frame LINE width. Uses `frame` ("closed" or "open",
-              default "closed") and `frame_width` (points, applied to all 4
-              sides; None = leave unchanged).
-        axis: Target axis ("x", "y", "both", "top", or "right"; default "both").
-            For op="labels", "right"/"top" set the right/top-axis TITLE.
-        label: Axis label text (op="labels").
-        range_min, range_max: Axis range bounds (op="range").
-        scale: Axis scale type (op="scale").
-        tick_direction, major_length, minor_count, show_minor: Tick style
+            - "labels": axis title, from `axis` and `label`. "right" needs a
+              second Y layer (add_second_y_axis) and raises without one. Does
+              not set the graph title.
+            - "range": from `range_min`/`range_max` (None = auto). axis="both"
+              applies the same range to X and Y.
+            - "scale": from `axis` (not "top"/"right") and `scale`. Resets the range to
+              the data unless rescale=False. Range bounds are ACTUAL values, not
+              exponents.
+            - "tick": from `tick_direction`, `major_length`, `minor_count`,
+              `show_minor`. "top"/"right" change ONLY that opposite border axis.
+              "none" removes the tick marks and keeps the number labels.
+            - "frame": from `frame` and `frame_width`: the top and right border
+              axes, and the line width of all 4 sides.
+        axis: "x", "y", "both" (default), "top", or "right". "top"/"right" only
+            for op="labels" and op="tick".
+        label: Axis title text (op="labels").
+        range_min, range_max: Range bounds (op="range").
+        scale: linear, log10, ln, or log2 (op="scale").
+        tick_direction: in (default), out, both, or none (op="tick").
+        major_length, minor_count, show_minor: Major tick length (default 8),
+            minor ticks (default 4), and whether to show them (default True)
             (op="tick").
-        rescale: For op="scale", auto-rescale to the data extent (default True).
-        frame: For op="frame", "closed" or "open" (default "closed").
-        frame_width: For op="frame", frame line width in points (None = leave
+        rescale: Rescale to the data after a scale change (default True).
+        frame: "closed" (default) or "open" (op="frame").
+        frame_width: Frame line width in points (op="frame"; None = leave
             unchanged).
 
     Returns:
@@ -1589,28 +1575,20 @@ def colormap(
 ) -> str:
     """Configure the color map of a contour/heatmap/surface graph.
 
-    Applies a palette when `palette` is given, sets the Z color-scale range when
-    both `z_min` and `z_max` are given, and/or raises the number of color levels
-    when `levels` is given. At least one of those must be supplied.
+    Give at least one of `palette`, `z_min` + `z_max`, or `levels`. Each is
+    verified, and the tool raises if it did not take (e.g. the graph is not a
+    colormapped plot).
 
     Args:
         graph_name: Graph name (must hold a colormapped plot).
-        palette: Palette name (e.g. Viridis, Cividis, Plasma, Fire). Bundled
-            perceptually-uniform, colorblind-safe maps are preferred for
-            quantitative data; Origin built-in .pal names are also accepted.
-            (This DOES recolor the map — do not be misled if an exported PNG's
-            byte size is unchanged; the pixels change.) An unknown palette name
-            is REJECTED up front: Origin's load() reports success for a
-            nonexistent palette, so a typo would otherwise silently do nothing.
-        z_min, z_max: Z range for the color scale (both required together). The
-            applied range is read back (layer.cmap.zmin/zmax) and raises if it
-            did not take (e.g. the graph is not a colormapped plot).
-        levels: Number of color levels (>= 2). Origin's colormap is inherently
-            banded; a default heatmap shows ~8 bands. Set ~32-64 to make it read
-            as a continuous (smooth) map. Verified read-back
-            (`layer.cmap.numColors`); raises if it did not take. Implemented via
-            `numMajorLevels` + `setLevels(1)` + `updateScale()` — the no-arg
-            `setLevels()` after `numColors=` is a silent no-op on this build.
+        palette: Palette name (e.g. Viridis, Cividis, Plasma, Fire). Prefer the
+            bundled perceptually uniform, colorblind-safe maps for quantitative
+            data; Origin's built-in .pal names also work. An unknown name is
+            rejected. (An exported PNG can keep the same byte size although its
+            colors changed.)
+        z_min, z_max: Z range for the color scale (both required together).
+        levels: Number of color levels (>= 2). A default heatmap shows ~8 bands;
+            about 32-64 looks continuous.
 
     Returns:
         Success message describing what was changed.
@@ -1635,7 +1613,7 @@ def colormap(
 def export_graph(
     graph_name: str,
     file_path: str,
-    format: str = "png",
+    format: str = "",
     width: int = 0,
     sized: bool = False,
 ) -> str:
@@ -1650,7 +1628,8 @@ def export_graph(
             are created.
         format: Output format. Raster: png, jpg, tif, bmp. Vector (journal
             submission): pdf, eps, emf. Vector formats are resolution-
-            independent and ignore width.
+            independent and ignore width. Empty (default) = taken from the
+            extension of file_path, or png if it has none.
         width: Output raster pixel WIDTH. 0 (default) = auto ~1200px wide. Any
             value > 0 is applied — no sized=True needed. The HEIGHT always
             follows the graph's aspect ratio (Origin's expGraph cannot set an

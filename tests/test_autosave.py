@@ -339,3 +339,44 @@ def test_daemon_autosave_off_by_default(tmp_path):
     finally:
         conn.close()
         d.stop()
+
+
+def test_save_in_place_counts_a_written_file_as_saved(tmp_path):
+    # Origin 2018: Save() writes the file yet returns False.
+    from origin_pro_mcp.autosave import save_in_place
+
+    path = tmp_path / "p.opju"
+    path.write_bytes(b"old")
+    fake = FakeOrigin()
+
+    def save(target):
+        path.write_bytes(b"newer content")
+        return False
+
+    fake.Save = save
+    assert save_in_place(fake, str(path)) is True
+
+
+@pytest.mark.parametrize("target, saves", [("p.opju", 0), ("other.opju", 1)])
+def test_reopening_the_open_file_does_not_overwrite_it(tmp_path, target, saves):
+    """delete_graph saved the graph, then load_project of the same file saved
+    the project without it, so the graph was lost."""
+    from origin_pro_mcp import daemon, origin_connection
+
+    project = tmp_path / "p.opju"
+    project.write_bytes(b"x")
+    fake = FakeOrigin()
+    origin_connection.set_session_origin(fake)
+    origin_connection.remember_project_path(str(project), fake)
+    session = daemon.Session.__new__(daemon.Session)
+    session._autosave_policy = AutosavePolicy()
+    session.attached = False
+    session._has_work = HasWorkTracker()
+    session._has_work.record_success("delete_graph")
+    try:
+        err = session._autosave_preflight(
+            "load_project", {"file_path": str(tmp_path / target)})
+    finally:
+        origin_connection.remember_project_path(None)
+        origin_connection.clear_session_origin()
+    assert err is None and len(fake.saved_paths) == saves

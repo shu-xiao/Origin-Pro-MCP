@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+import types
 
 import pytest
 
@@ -115,7 +116,7 @@ def test_lockfile_round_trip(tmp_path):
     write_lockfile(path, port=51234, token="tok", pid=42, child_pids=[1, 2, 3])
     data = read_lockfile(path)
     assert data == {"port": 51234, "token": "tok", "pid": 42,
-                    "child_pids": [1, 2, 3]}
+                    "child_pids": [1, 2, 3], "answers_ping": True}
 
 
 # --------------------------------------------------------------------------- #
@@ -851,3 +852,152 @@ def test_release_instance_clears_instance_pid_and_stops_watchdog():
     assert session.instance is None
     assert session.pid is None
     assert stopped == [1]
+
+
+# -- several calls in one session: each has its own deadlines ---------------- #
+
+
+@pytest.fixture
+def hanging(tmp_path):
+    """A daemon with a 5 s soft budget and 10 s grace on a fake clock, one client,
+    and Origins whose ``HANG`` script blocks until released."""
+    clock, origins, killed, conns = _BlockingClock(), [], [], []
+
+    def factory():
+        o = _BlockingExecuteOrigin()
+        o.fake_pid = 78001 + len(origins)
+        origins.append(o)
+        return o
+
+    daemon = Daemon()
+    assert daemon.start(
+        origin_factory=factory, registry=_real_registry(), max_size=3,
+        host="127.0.0.1", port=0, get_pid=lambda i: i.fake_pid,
+        terminate_process=killed.append, clock=clock,
+        dispatch_timeout=5.0, dispatch_kill_grace=10.0, monitor_tick=0.005,
+        reconnect_grace=0.0, lockfile_path=str(tmp_path / "daemon.json"))
+    conn = transport.connect(daemon.host, daemon.port, daemon.token, session_id="A")
+    conn.settimeout(5.0)
+
+    def call(rid, script, **extra):
+        conn.send_frame({"type": "request", "request_id": rid, "name": "run_labtalk",
+                         "kwargs": {"script": script, **extra}})
+
+    try:
+        yield types.SimpleNamespace(clock=clock, origins=origins, killed=killed,
+                                    conn=conn, call=call, daemon=daemon)
+    finally:
+        for o in origins:
+            o.unblock.set()
+        conn.close()
+        daemon.stop()
+
+
+def _tickets(h):
+    return h.daemon._dispatch_tickets.get("A", {})
+
+
+def test_queued_call_does_not_take_over_the_hung_calls_deadline(hanging):
+    h = hanging
+    h.call("r1", "HANG;")
+    assert _spin(lambda: h.origins and h.origins[0].execute_entered.is_set())
+    h.clock.advance(4.0)
+    h.call("r2", "after = 1;")
+    assert _spin(lambda: "r2" in _tickets(h))
+    h.clock.advance(2.0)  # 6 s: r1 is over its soft budget, r2 is not
+    first = h.conn.recv_frame()
+    assert first["request_id"] == "r1" and "has not responded" in first["error"]
+    h.clock.advance(4.0)  # 10 s: r2 waited 6 s without starting
+    second = h.conn.recv_frame()
+    assert second["request_id"] == "r2" and "did NOT run" in second["error"]
+    assert h.killed == []
+    h.clock.advance(6.0)  # 16 s: r1 is past its hard limit
+    assert _spin(lambda: h.killed == [78001])
+    h.origins[0].unblock.set()
+    assert _spin(lambda: h.daemon.pool.session_ids() == [])
+    # The cancelled call never ran later, in this Origin or a new one.
+    time.sleep(0.1)
+    assert not any("after" in s for o in h.origins for s in o.executed)
+
+
+def test_calls_queued_behind_a_reset_origin_are_answered(hanging):
+    h = hanging
+    h.call("r1", "HANG;")
+    assert _spin(lambda: h.origins and h.origins[0].execute_entered.is_set())
+    h.clock.advance(14.0)
+    assert h.conn.recv_frame()["request_id"] == "r1"
+    h.call("r2", "after = 1;")
+    assert _spin(lambda: "r2" in _tickets(h))
+    h.clock.advance(2.0)
+    reply = h.conn.recv_frame()
+    assert reply["request_id"] == "r2" and "did NOT run" in reply["error"]
+    assert h.killed == [78001]
+
+
+def test_queued_call_gets_its_full_time_once_it_starts(hanging):
+    h = hanging
+    h.call("r1", "HANG;")
+    assert _spin(lambda: h.origins and h.origins[0].execute_entered.is_set())
+    h.call("r2", "after = 1; HANG;", timeout=12)
+    assert _spin(lambda: "r2" in _tickets(h))
+    h.clock.advance(11.0)
+    h.origins[0].execute_entered.clear()
+    h.origins[0].unblock.set()
+    assert _spin(lambda: _tickets(h).get("r1") is None)
+    assert _spin(lambda: h.origins[0].execute_entered.is_set())
+    deadlines = dict(h.daemon._watchdog._deadlines)
+    kill = [v[0] for k, v in deadlines.items() if k[1].startswith("dispatch:")]
+    assert kill in ([], [11.0 + 12.0 + 10.0])  # counted from its start
+
+
+# -- a session whose Origin starts too late --------------------------------- #
+
+
+@pytest.mark.parametrize("attach", [False, True])
+def test_origin_that_starts_too_late_is_closed(attach):
+    gate, made = threading.Event(), []
+
+    class LateOrigin(FakeOrigin):
+        closed = False
+
+        def Exit(self):
+            self.closed = True
+
+    def factory():
+        gate.wait(5)
+        made.append(LateOrigin())
+        made[0].books, made[0].graphs, made[0].matrices = [], [], []
+        return made[0]
+
+    pool = Pool(factory, {}, start_timeout=0.05, attach_factory=factory)
+    with pytest.raises(TimeoutError):
+        pool.acquire("A", attach=attach)
+    gate.set()
+    if attach:  # the user's own Origin
+        assert _spin(lambda: made)
+        time.sleep(0.1)
+        assert not made[0].closed
+    else:
+        assert _spin(lambda: made and made[0].closed)
+
+
+# -- each client's own write limit ------------------------------------------ #
+
+
+def test_write_limit_comes_from_the_client(hanging, tmp_path, monkeypatch):
+    monkeypatch.setenv("ORIGIN_PRO_MCP_ALLOWED_ROOTS", str(tmp_path / "daemon-env"))
+    (tmp_path / "mine").mkdir()
+
+    def save(folder, roots):
+        frame = {"type": "request", "request_id": folder + str(roots),
+                 "name": "save_project",
+                 "kwargs": {"file_path": str(tmp_path / folder / "p.opju")}}
+        if roots is not None:
+            frame["allowed_roots"] = str(tmp_path / roots)
+        hanging.conn.send_frame(frame)
+        return hanging.conn.recv_frame()
+
+    # An older client sends no limit: the daemon's own applies.
+    assert "outside the folders" in save("mine", None)["error"]
+    assert save("mine", "mine")["ok"] is True
+    assert "outside the folders" in save("daemon-env", "mine")["error"]

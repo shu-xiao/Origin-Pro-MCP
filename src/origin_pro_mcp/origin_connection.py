@@ -1,4 +1,5 @@
 import gc
+import os
 import threading
 import time
 
@@ -66,8 +67,8 @@ def set_session_origin(origin, factory=None, session_id=None) -> None:
 
 def clear_session_origin() -> None:
     """Drop the current thread's proxy and factory (full session teardown)."""
-    for attr in ("origin", "factory", "project_path", "session_id", "attached",
-                 "release_hook"):
+    for attr in ("origin", "factory", "project_path", "project_id", "session_id",
+                 "attached", "release_hook"):
         if hasattr(_state, attr):
             delattr(_state, attr)
 
@@ -98,7 +99,7 @@ def drop_session_origin() -> None:
     """Forget this thread's proxy and remembered project after an INTENTIONAL
     close. The factory is kept, so the next tool call launches a fresh, EMPTY
     instance — the closed project is deliberately not auto-reopened."""
-    for attr in ("origin", "project_path"):
+    for attr in ("origin", "project_path", "project_id"):
         if hasattr(_state, attr):
             delattr(_state, attr)
     _notify_session_context(None)
@@ -188,14 +189,88 @@ def check_project_collision(path):
         return None
 
 
-def remember_project_path(path) -> None:
+def _reported_project(origin):
+    """(folder, name) Origin itself gives for the open project (its ``%X`` and
+    ``%G`` string registers), or None if they cannot be read."""
+    try:
+        return (origin.LTStr("%X") or "", origin.LTStr("%G") or "")
+    except Exception:
+        return None
+
+
+def _file_stamp(path):
+    """(mtime, size) of a file, or None if it does not exist.
+
+    The size is part of the stamp because Windows advances a file's mtime in
+    system-timer steps (often ~15 ms): two writes within one step can leave
+    the mtime unchanged, and the mtime alone would then report a real save
+    as "nothing written"."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def save_project_file(origin, path) -> bool:
+    """``origin.Save(path)``; True if the file was written. Origin 2018 can
+    return False although it wrote the file, so a changed file counts too."""
+    before = _file_stamp(path)
+    if origin.Save(path):
+        return True
+    after = _file_stamp(path)
+    return after is not None and after != before
+
+
+def _same_path(a, b) -> bool:
+    return (os.path.normcase(os.path.abspath(a))
+            == os.path.normcase(os.path.abspath(b)))
+
+
+def open_project_file(origin, remembered=None):
+    """The file on disk of the project open in ``origin`` NOW, or None.
+
+    ``remembered`` is the path of this session's last load or save. The user, or
+    run_labtalk, may have opened another project since; saving to that path would
+    then replace one project's file with another's. So it is used only while
+    Origin still reports the project it reported at that load or save."""
+    reported = _reported_project(origin)
+    folder, name = reported or ("", "")
+    stem = os.path.splitext(name)[0] if name.lower().endswith((".opj", ".opju")) else name
+    if remembered:
+        known = getattr(_state, "project_id", None)
+        if known is not None and remembered == get_remembered_project_path():
+            same = reported is None or reported == known
+        else:  # nothing recorded to compare with: go by the file name
+            own_folder, own_name = os.path.split(remembered)
+            same = not stem or (
+                stem.lower() == os.path.splitext(own_name)[0].lower()
+                and (not folder or _same_path(folder, own_folder)))
+        if same:
+            return remembered if os.path.isfile(remembered) else None
+    if folder and stem:
+        found = [path for path in (os.path.join(folder, stem + ext)
+                                   for ext in (".opju", ".opj"))
+                 if os.path.isfile(path)]
+        if len(found) == 1:  # with both, do not guess which one is open
+            return found[0]
+    return None
+
+
+def remember_project_path(path, origin=None) -> None:
     """Record the last project this thread loaded/saved, so a relaunch after a
     crash (dead COM proxy) can auto-reopen it. Falsy value forgets it (e.g.
-    after ``new_project``). Also reports the change to the session ledger."""
+    after ``new_project``). Also reports the change to the session ledger.
+
+    Pass the ``origin`` that just loaded or saved it, so that
+    :func:`open_project_file` can tell when another project is opened later."""
+    for attr in ("project_path", "project_id"):
+        if hasattr(_state, attr):
+            delattr(_state, attr)
     if path:
         _state.project_path = path
-    elif hasattr(_state, "project_path"):
-        del _state.project_path
+        if origin is not None:
+            _state.project_id = _reported_project(origin)
     _notify_session_context(path if path else None)
 
 
@@ -207,13 +282,12 @@ def _reopen_remembered_project(origin) -> None:
     """Best-effort: reopen the remembered on-disk project into a freshly
     relaunched instance. A crash/close still drops unsaved edits, but the last
     saved project comes back instead of an empty session. Fully guarded."""
-    import os
-
     path = getattr(_state, "project_path", None)
     if not path or not os.path.isfile(path):
         return
     try:
-        origin.Load(path)
+        if origin.Load(path):
+            _state.project_id = _reported_project(origin)
     except Exception:
         pass
 

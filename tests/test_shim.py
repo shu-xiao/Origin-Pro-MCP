@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import inspect
 import os
+import socket
 import threading
 import time
 
@@ -22,7 +23,7 @@ import pytest
 from fakes import FakeOrigin
 
 from origin_pro_mcp import shim
-from origin_pro_mcp.daemon import Daemon, default_terminate_process, read_lockfile
+from origin_pro_mcp.daemon import Daemon, default_terminate_process, read_lockfile, write_lockfile
 
 
 # --------------------------------------------------------------------------- #
@@ -116,7 +117,9 @@ def _kill_lockfile_daemon(lockfile: str) -> None:
 def test_shim_schema_is_byte_identical_for_all_tools():
     from origin_pro_mcp import server  # noqa: F401 — registers all tools
     from origin_pro_mcp.app import mcp as real_mcp
+    from origin_pro_mcp.skills import compact_schemas
 
+    compact_schemas(real_mcp)  # as app.main() does before it serves
     real_tools = real_mcp._tool_manager._tools
     # A client that never connects (heartbeat off) — schema build is offline.
     client = shim.ShimClient(heartbeat_interval=0)
@@ -325,3 +328,123 @@ def test_shim_registry_fails_loud_on_renamed_internals(monkeypatch):
     monkeypatch.setattr(app_mod, "mcp", RenamedInternals())
     with pytest.raises(RuntimeError):
         shim_mod._real_registry()
+
+
+# --------------------------------------------------------------------------- #
+# A CALL IS NEVER RUN TWICE                                                    #
+# --------------------------------------------------------------------------- #
+
+
+class _ScriptedConn:
+    """Records what is sent; ``reply`` is an exception or a result."""
+
+    def __init__(self, reply="ok", closed=False, send_error=None):
+        self.reply, self.closed, self.send_error = reply, closed, send_error
+        self.sent, self.timeouts, self.was_closed = [], [], False
+
+    def settimeout(self, value):
+        self.timeouts.append(value)
+
+    def peer_closed(self):
+        return self.closed
+
+    def send_frame(self, frame):
+        if self.send_error:
+            raise self.send_error
+        self.sent.append(frame)
+
+    def recv_frame(self):
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return {"type": "response", "request_id": self.sent[-1]["request_id"],
+                "ok": True, "result": self.reply}
+
+    def close(self):
+        self.was_closed = True
+
+
+def _scripted_client(monkeypatch, *conns):
+    queue = list(conns)
+    monkeypatch.setattr(shim, "ensure_daemon", lambda *a, **k: ("h", 1, "t"))
+    monkeypatch.setattr(shim.transport, "connect", lambda *a, **k: queue.pop(0))
+    return shim.ShimClient(heartbeat_interval=0, call_timeout=1.0)
+
+
+@pytest.mark.parametrize("failure", [
+    TimeoutError("timed out"), ConnectionResetError("reset"), shim.FrameError("cut"),
+])
+def test_call_is_not_sent_again_once_sent(monkeypatch, failure):
+    first, second = _ScriptedConn(failure), _ScriptedConn()
+    client = _scripted_client(monkeypatch, first, second)
+    with pytest.raises(RuntimeError, match="before calling it again"):
+        client.call("import_data", {"file_path": "a.csv"})
+    assert len(first.sent) == 1
+    assert second.sent == []
+    # Closing after a timeout would end the session of a call still running.
+    assert first.was_closed is not isinstance(failure, TimeoutError)
+
+
+@pytest.mark.parametrize("dead", [
+    {"closed": True}, {"send_error": BrokenPipeError("gone")},
+])
+def test_call_that_was_never_sent_reconnects(monkeypatch, dead):
+    second = _ScriptedConn("done")
+    client = _scripted_client(monkeypatch, _ScriptedConn(**dead), second)
+    assert client.call("import_data", {}) == "done"
+    assert len(second.sent) == 1
+
+
+def test_run_labtalk_timeout_extends_the_wait(monkeypatch):
+    monkeypatch.setenv("ORIGIN_PRO_MCP_DISPATCH_TIMEOUT", "10")
+    monkeypatch.setenv("ORIGIN_PRO_MCP_DISPATCH_KILL_GRACE", "20")
+    conn = _ScriptedConn()
+    client = _scripted_client(monkeypatch, conn)
+    client.call("run_labtalk", {"script": "a=1;", "timeout": 600})
+    assert conn.timeouts[-1] == 635
+    client.call("run_labtalk", {"script": "a=1;"})
+    assert conn.timeouts[-1] == 45
+
+
+# --------------------------------------------------------------------------- #
+# DISCOVERY AND SPAWN                                                          #
+# --------------------------------------------------------------------------- #
+
+
+def test_lockfile_pointing_at_another_program_is_ignored(tmp_path):
+    lockfile = str(tmp_path / "daemon.json")
+    with socket.create_server(("127.0.0.1", 0)) as other:  # accepts, says nothing
+        port = other.getsockname()[1]
+        write_lockfile(lockfile, port=port, token="t", pid=1, child_pids=[])
+        assert shim._try_existing(lockfile, connect_timeout=0.2) is None
+
+
+def test_running_daemon_answers_the_probe(in_process_daemon):
+    daemon, _factory, lockfile = in_process_daemon()
+    assert shim._try_existing(lockfile, 2.0) == ("127.0.0.1", daemon.port, daemon.token)
+
+
+def test_daemon_does_not_start_in_the_temp_folder(tmp_path, monkeypatch):
+    started = {}
+    monkeypatch.setattr(shim.subprocess, "Popen", lambda args, **kw: started.update(kw))
+    monkeypatch.setattr(shim, "_in_job_object", lambda: False)
+    folder = tmp_path / "private"
+    shim._spawn_daemon(str(folder / "daemon.json"))
+    assert started["cwd"] == str(folder) and folder.is_dir()
+    assert started["env"]["PYTHONSAFEPATH"] == "1"
+
+
+def test_calls_carry_the_clients_write_limit(monkeypatch):
+    monkeypatch.setenv("ORIGIN_PRO_MCP_ALLOWED_ROOTS", "C:\\out")
+    conn = _ScriptedConn()
+    _scripted_client(monkeypatch, conn).call("save_project", {})
+    assert conn.sent[0]["allowed_roots"] == "C:\\out"
+
+
+def test_lockfile_setting_is_used_to_find_the_daemon(tmp_path, monkeypatch):
+    seen = []
+    lockfile = str(tmp_path / "other.json")
+    monkeypatch.setenv("ORIGIN_PRO_MCP_LOCKFILE", lockfile)
+    monkeypatch.setattr(shim, "_try_existing",
+                        lambda path, timeout: seen.append(path) or ("h", 1, "t"))
+    assert shim.ensure_daemon() == ("h", 1, "t")
+    assert seen == [lockfile]

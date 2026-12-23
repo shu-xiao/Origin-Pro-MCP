@@ -341,6 +341,9 @@ class _EchoConn:
     def send_frame(self, frame):
         self._req_id = frame["request_id"]
 
+    def peer_closed(self):
+        return False
+
     def recv_frame(self):
         return {"type": "response", "request_id": self._req_id,
                 "ok": self._ok, "result": self._result,

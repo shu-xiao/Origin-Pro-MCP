@@ -414,6 +414,20 @@ def get_worksheet_data(
         "next_start_row": end if truncated else None,
     })
 
+def _activate_new_book(o, requested_name: str | None, path: str) -> str:
+    """Create and activate an empty workbook for an import; return its name.
+
+    impASC and impExcel import into the ACTIVE window and by default replace the
+    data there, so an import must never run without a book of its own.
+    CreatePage makes a taken name unique ("Data" -> "Data1"); its return value
+    is the actual new book, not the pre-existing one of that name."""
+    name = requested_name or _book_name_from_stem(
+        os.path.splitext(os.path.basename(path))[0])
+    book = o.CreatePage(2, name, "origin")
+    activate_window(book, "book_name")
+    return book
+
+
 def _import_csv_to_worksheet_impl(
     file_path: str,
     book_name: str = "",
@@ -425,7 +439,7 @@ def _import_csv_to_worksheet_impl(
     Args:
         file_path: Path to the file (Windows or WSL style, e.g.
                    C:\\Users\\data.csv or /mnt/c/Users/data.csv)
-        book_name: Optional workbook name. Auto-generated if empty.
+        book_name: Optional workbook name. Named from the file stem if empty.
         delimiter: "," (default), "tab", ";", "|", or " "
         sparklines: Whether to allow Origin's auto-generated sparkline mini-
             graph windows for this import (default False = suppressed).
@@ -451,17 +465,7 @@ def _import_csv_to_worksheet_impl(
         msg = f"File not found: {path}"
         raise ValueError(msg)
 
-    requested_name = None
-    if book_name:
-        requested_name = labtalk_name(book_name, "book_name")
-        # CreatePage UNIQUIFIES a taken name (e.g. "Data" -> "Data1"), so its
-        # RETURN is the actual new book. The old code discarded it and did
-        # `win -a <requested>`, which activates the pre-existing book of that
-        # name — impasc (which imports into the ACTIVE window) then landed the
-        # data in the WRONG book. Activate the actual new book instead.
-        actual_book = o.CreatePage(2, requested_name, "origin")
-        activate_window(actual_book, "book_name")
-
+    requested_name = labtalk_name(book_name, "book_name") if book_name else None
     if delimiter == ",":
         delim_clause = "options.FileStruct.Delimiter:=1"
     elif delimiter in ("\t", "tab"):
@@ -472,6 +476,7 @@ def _import_csv_to_worksheet_impl(
             f"options.FileStruct.CustomDelimiter:={labtalk_string(safe_delimiter, 'delimiter')}"
         )
 
+    new_book = _activate_new_book(o, requested_name, path)
     graphs_before = set(graph_names()) if not sparklines else set()
     sparklines_option_ok = False
     if sparklines:
@@ -494,6 +499,7 @@ def _import_csv_to_worksheet_impl(
         else:
             ok = execute_labtalk(f"impasc fname:={labtalk_path(path, 'file_path')} {delim_clause};")
     if not ok:
+        execute_labtalk(f"win -cd {new_book};")
         msg = f"Origin could not import {path} — check the file format and delimiter."
         raise ValueError(msg)
 
@@ -921,6 +927,8 @@ def transpose_worksheet(book_name: str, sheet_name: str, output_book: str = "") 
     return f"Transposed {src} into [{name}]{'Sheet1' if output_book else safe_sheet}"
 
 
+# Text files only: a sheet's text must not be written as, say, a .bat file.
+_EXPORT_EXTENSIONS = {"", ".csv", ".txt", ".dat", ".tsv", ".asc"}
 _EXPORT_DELIMITERS = {",": ",", "tab": "\t", "\t": "\t", ";": ";", "|": "|", " ": " "}
 
 
@@ -936,7 +944,8 @@ def export_worksheet(
     Args:
         book_name: Workbook name
         sheet_name: Sheet name
-        file_path: Output path (Windows or WSL style)
+        file_path: Output path (Windows or WSL style): .csv, .txt, .dat, .tsv
+            or .asc
         delimiter: ",", "tab", ";", "|", or " "
 
     Returns:
@@ -951,6 +960,10 @@ def export_worksheet(
         msg = "delimiter must be one of: ',', 'tab', ';', '|', ' '."
         raise ValueError(msg)
     path = writable_path(file_path, "file_path")
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in _EXPORT_EXTENSIONS:
+        msg = f"file_path must end in .csv, .txt, .dat, .tsv or .asc, got '{ext}'."
+        raise ValueError(msg)
     o = get_origin()
     data = o.GetWorksheet(target)
     if not isinstance(data, (list, tuple)):
@@ -1007,13 +1020,14 @@ def _import_excel_impl(file_path: str, book_name: str = "") -> str:
     if not os.path.isfile(path):
         msg = f"File not found: {path}"
         raise ValueError(msg)
+    requested_name = labtalk_name(book_name, "book_name") if book_name else None
+    new_book = _activate_new_book(o, requested_name, path)
     if not execute_labtalk(f"impExcel fname:={labtalk_path(path, 'file_path')};"):
+        execute_labtalk(f"win -cd {new_book};")
         msg = f"Origin could not import the Excel file: {path}"
         raise ValueError(msg)
     active = o.LTStr("page.name$")
-    requested_name = None
-    if book_name:
-        requested_name = labtalk_name(book_name, "book_name")
+    if requested_name and new_book == requested_name:  # else the name is taken
         if active != requested_name and execute_labtalk(f"win -r {active} {requested_name};"):
             active = requested_name
     return json.dumps({
@@ -1178,40 +1192,28 @@ def import_data(
     delimiter: str = ",",
     sparklines: bool = False,
 ) -> str:
-    """Import a data file into an Origin worksheet.
+    """Import a data file into a new Origin workbook.
 
     Args:
-        file_path: Path to the file (Windows or WSL style). May ALSO be a
-            DIRECTORY or a glob pattern (e.g. C:\\data or C:\\data\\*.csv) to
-            batch-import every data file (csv/txt/dat/xls/xlsx) it matches,
-            each into its own book named from the file stem.
-        format: "auto" (detect by extension; default), "csv" (text/CSV), or
-            "excel" (.xls/.xlsx). "auto" treats .xls/.xlsx/.xlsm as Excel and
-            everything else as CSV/text.
-        book_name: Optional workbook name for the result. Ignored in batch mode
-            (each file is named from its stem).
-        delimiter: Column delimiter for CSV/text: "," (default), "tab", ";",
-            "|", or " " (ignored for Excel).
-        sparklines: CSV/text import only. Whether to allow Origin's auto-
-            generated sparkline mini-graph windows (default False =
-            suppressed — an unsuppressed CSV import can spawn a dozen-plus
-            throwaway graph windows, bloating the project). Applied per file in
-            batch mode.
+        file_path: File to import (Windows or WSL style). A DIRECTORY or a glob
+            pattern (e.g. C:\\data or C:\\data\\*.csv) imports every matching
+            csv/txt/dat/xls/xlsx file, each into its own book; at most the first
+            20 matches, and a "note" says so.
+        format: "auto" (default: .xls/.xlsx/.xlsm = Excel, anything else = CSV/
+            text), "csv", or "excel".
+        book_name: Workbook name. Without it, and for several files, the book is
+            named from the file stem.
+        delimiter: CSV/text only: "," (default), "tab", ";", "|", or " ".
+        sparklines: CSV/text only. True keeps the mini-graph windows Origin
+            creates on import, often a dozen or more (default False).
 
     Returns:
-        Single file: JSON object {"name": <actual workbook name>,
-        "requested_name": <book_name if given, else null>, "renamed": <bool,
-        true if Origin gave the workbook a different name>, "file":
-        <file_path>}; CSV/text also adds {"sparklines_suppressed": <bool>,
-        "sparklines_deleted": <int>}.
-        Batch (directory/glob): JSON object {"batch": true, "matched": <int
-        files matched>, "imported": <int succeeded>, "results": [{"file",
-        "name"/"error", "ok"}, ...]} — partial failures are reported per file,
-        not fatal. If more than 20 files match, only the first 20 are imported
-        and a "note" says so.
-        Use the returned "name" (per-file "name" in batch mode) directly for
-        follow-up calls — it is already the actual workbook name, so there is
-        no need to call list_worksheets just to find out what Origin named it.
+        One file: JSON {"name", "requested_name" (or null), "renamed", "file"};
+        CSV/text adds "sparklines_suppressed" and "sparklines_deleted".
+        Several files: JSON {"batch": true, "matched", "imported", "results":
+        [{"file", "name" or "error", "ok"}, ...]}; one failed file does not stop
+        the others.
+        "name" is the actual workbook name: use it in later calls.
     """
     if _is_batch_target(file_path):
         return _import_batch_impl(file_path, format, delimiter, sparklines)

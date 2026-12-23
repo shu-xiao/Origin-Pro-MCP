@@ -415,9 +415,8 @@ def test_idle_self_exit_shuts_down_and_removes_lockfile(lifecycle, tmp_path):
 
 def test_startup_sweep_kills_surviving_child_pids(lifecycle, tmp_path, monkeypatch):
     monkeypatch.setenv("ORIGIN_PRO_MCP_SWEEP_ORPHANS", "1")
-    # No live Origin on this machine -> the sweep falls back to is_alive (a real
-    # Origin the developer has open would otherwise make the fake PIDs non-Origin).
-    monkeypatch.setattr("origin_pro_mcp.daemon._origin_process_pids", lambda: set())
+    # 66666 is gone, or now belongs to another program -> must NOT be killed.
+    monkeypatch.setattr("origin_pro_mcp.daemon._origin_process_pids", lambda: {55555})
     start, _client = lifecycle
     lockfile = str(tmp_path / "daemon.json")
     # A stale lockfile left by a crashed daemon, recording a still-alive child.
@@ -426,11 +425,8 @@ def test_startup_sweep_kills_surviving_child_pids(lifecycle, tmp_path, monkeypat
 
     killed: list[int] = []
 
-    def is_alive(pid):
-        return pid == 55555  # 66666 already dead -> must NOT be killed
-
     daemon, _ = start(
-        FakeFactory(), is_alive=is_alive,
+        FakeFactory(),
         terminate=lambda pid: killed.append(pid),
         recovery_dir=str(tmp_path / "recovery"), lockfile_path=lockfile,
     )
@@ -718,3 +714,38 @@ def test_two_independent_daemons_do_not_interfere(lifecycle, tmp_path):
     assert _request(b, "rb", "run_labtalk", {"script": "b = 1;"})["ok"] is True
     assert d1.pool.session_ids() == ["a"]
     assert d2.pool.session_ids() == ["b"]
+
+
+# --------------------------------------------------------------------------- #
+# Detach mode never kills a busy Origin                                        #
+# --------------------------------------------------------------------------- #
+
+
+def test_detach_reap_frees_the_slot_but_never_kills(lifecycle, tmp_path, monkeypatch):
+    monkeypatch.delenv("ORIGIN_PRO_MCP_REAP_CLOSE", raising=False)
+    start, client = lifecycle
+    clock = FakeClock()
+    entered, release = threading.Event(), threading.Event()
+
+    class BusyOrigin(FakeOrigin):
+        def Execute(self, script):
+            if "slow" in script:
+                entered.set()
+                release.wait(10)
+            return super().Execute(script)
+
+    factory = FakeFactory(make=BusyOrigin)
+    daemon, killed = start(factory, clock=clock, reap_grace=2.0,
+                           get_pid=FakeFactory.get_pid,
+                           lockfile_path=str(tmp_path / "daemon.json"))
+    conn = client(daemon, "busy")
+    try:
+        conn.send_frame({"type": "request", "request_id": "r0", "session_id": "busy",
+                         "name": "run_labtalk", "kwargs": {"script": "slow = 1;"}})
+        assert entered.wait(5)
+        daemon.reap_session("busy")
+        clock.advance(3.0)
+        assert _wait_until(lambda: daemon.pool.session_ids() == [])
+        assert killed == []
+    finally:
+        release.set()

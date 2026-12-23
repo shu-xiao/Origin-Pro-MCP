@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import select
 import socket
 import struct
 import threading
@@ -100,7 +101,7 @@ class Connection:
         body = self._recv_exact(length, allow_eof=False)
         try:
             frame = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
             raise FrameError(f"garbage frame body: {exc}") from exc
         return _require_type(frame)
 
@@ -108,7 +109,12 @@ class Connection:
         chunks: list[bytes] = []
         remaining = n
         while remaining > 0:
-            chunk = self._sock.recv(remaining)
+            try:
+                chunk = self._sock.recv(remaining)
+            except TimeoutError as exc:
+                if remaining == n and allow_eof:
+                    raise  # nothing read: the stream is still in step
+                raise FrameError(f"timed out with {remaining} of {n} bytes unread") from exc
             if not chunk:
                 if remaining == n and allow_eof:
                     return None  # nothing read yet -> clean EOF
@@ -120,7 +126,22 @@ class Connection:
             remaining -= len(chunk)
         return b"".join(chunks)
 
+    def peer_closed(self) -> bool:
+        """True if the peer has closed this idle connection. Does not block or
+        consume data; call it only while no other thread is reading."""
+        try:
+            readable, _, _ = select.select([self._sock], [], [], 0)
+            return bool(readable) and not self._sock.recv(1, socket.MSG_PEEK)
+        except (OSError, ValueError):  # reset, or already closed on our side
+            return True
+
     def close(self) -> None:
+        try:
+            # Wakes a thread blocked in recv; close() alone leaves the link
+            # open until that thread returns.
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         try:
             self._sock.close()
         except OSError:
@@ -131,7 +152,9 @@ def _valid_hello(frame: Optional[dict], token: str) -> bool:
     if not isinstance(frame, dict) or frame.get("type") != "hello":
         return False
     # Constant-time compare so a peer can't probe the token byte-by-byte.
-    return secrets.compare_digest(str(frame.get("token") or ""), token)
+    # Bytes, because compare_digest raises on non-ASCII text.
+    sent = str(frame.get("token") or "").encode("utf-8", "surrogatepass")
+    return secrets.compare_digest(sent, token.encode("utf-8"))
 
 
 class TcpServer:
@@ -146,7 +169,10 @@ class TcpServer:
         self._token = token
         self._handshake_timeout = handshake_timeout
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # Windows has SO_EXCLUSIVEADDRUSE; SO_REUSEADDR there would let another
+        # program bind the same port.
+        option = getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR)
+        self._sock.setsockopt(socket.SOL_SOCKET, option, 1)
         self._sock.bind((host, port))
         self._sock.listen(backlog)
         self.host, self.port = self._sock.getsockname()

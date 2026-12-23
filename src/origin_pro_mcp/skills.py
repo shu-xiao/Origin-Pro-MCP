@@ -32,12 +32,33 @@ SERVER_INSTRUCTIONS = (
     "bundles skills that record how Origin behaves when scripted: verified "
     "recipes, silent no-ops, and unit traps. Before building or styling a "
     "figure for a paper, thesis, or talk, read the `publication-figure` skill "
-    "with `get_skill`. Before writing a non-trivial `run_labtalk` script, or "
+    "with `get_skill`; for a heatmap, contour, or 3D plot read "
+    "`colormap-3d-figures` too. Before writing a non-trivial `run_labtalk` script, or "
     "when a styling call reports success but the exported image shows no "
     "change, read `labtalk-gotchas`. `list_skills` shows every bundled skill "
     "and when to use it. Prefer the typed tools; use `run_labtalk` for "
     "operations no typed tool covers."
 )
+
+
+
+def compact_schemas(mcp) -> None:
+    """Drop the auto-generated ``title`` of every tool parameter ("Graph Name"
+    for ``graph_name``). It says nothing new, and clients put the schemas into
+    the model's context."""
+    def strip(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("title"), str):  # a parameter named title is a dict
+                del node["title"]
+            for value in node.values():
+                strip(value)
+        elif isinstance(node, list):
+            for value in node:
+                strip(value)
+
+    for tool in mcp._tool_manager._tools.values():
+        strip(tool.parameters)
+
 
 _SKILLS_CACHE: Optional[List[dict]] = None
 

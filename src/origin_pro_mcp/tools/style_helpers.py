@@ -1,4 +1,6 @@
-from ..labtalk_safe import labtalk_choice, labtalk_name
+import math
+
+from ..labtalk_safe import labtalk_choice, labtalk_label, labtalk_name
 from ..origin_connection import (
     activate_window, execute_labtalk, get_lt_var, get_origin, graph_names,
     sheet_names,
@@ -130,6 +132,9 @@ def _find_source_column(o, book: str, short: str):
     projects. Uses the crash-safe shared ``sheet_names`` (LabTalk) + direct
     ``FindWorksheet``, isolating each column read.
 
+    ``x_index`` is the X column the plot uses: the nearest one to the LEFT of
+    the Y column (X1,Y1,X2,Y2 sheets), else the first one to its right.
+
     Returns (sheet_name, y_index, x_index, col_object) or None.
     """
     for sheet in (sheet_names(book) or _com_book_sheet_names(o, book)):
@@ -143,6 +148,7 @@ def _find_source_column(o, book: str, short: str):
             continue
         y_idx = x_idx = None
         col_obj = None
+        x_cols = []
         for k in range(ncols):
             try:
                 col = cols.Item(k)
@@ -153,8 +159,11 @@ def _find_source_column(o, book: str, short: str):
             if name == short:
                 y_idx, col_obj = k, col
             if ctype == _COM_COLTYPE_X:
-                x_idx = k
+                x_cols.append(k)
         if col_obj is not None:
+            left = [k for k in x_cols if k < y_idx]
+            if x_cols:
+                x_idx = left[-1] if left else x_cols[0]
             return sheet, y_idx, x_idx, col_obj
     return None
 
@@ -365,6 +374,19 @@ def position_legend(graph_name: str, position: str) -> None:
 
 
 
+def _cell_number(value):
+    """A worksheet cell as a float, or None if it is empty or not a number.
+    Empty cells arrive as None or as Origin's missing-value markers (about
+    -1.23e-300, or 1e100 and up)."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or abs(number) >= 1e100 or 0 < abs(number) < 1e-290:
+        return None
+    return number
+
+
 def _collect_xy(graph_name: str):
     """(x, y) points of every non-error data plot, for legend placement.
 
@@ -373,6 +395,7 @@ def _collect_xy(graph_name: str):
     """
     o = get_origin()
     xs, ys = [], []
+    sheets = {}  # curves often share a sheet: read each sheet once
     for info in get_plot_info(graph_name):
         if info["is_error"]:
             continue
@@ -386,18 +409,21 @@ def _collect_xy(graph_name: str):
         sheet_name, y_idx, x_idx, _col = found
         if y_idx is None:
             continue
-        data = o.GetWorksheet(f"[{book}]{sheet_name}")
+        target = f"[{book}]{sheet_name}"
+        if target not in sheets:
+            sheets[target] = o.GetWorksheet(target)
+        data = sheets[target]
         if not isinstance(data, (list, tuple)):
             continue
         for row in data:
-            try:
-                y = float(row[y_idx])
-            except (TypeError, ValueError, IndexError):
+            y = _cell_number(row[y_idx]) if y_idx < len(row) else None
+            if y is None:
                 continue
-            try:
-                x = float(row[x_idx]) if x_idx is not None else None
-            except (TypeError, ValueError, IndexError):
-                x = None
+            x = None
+            if x_idx is not None:
+                x = _cell_number(row[x_idx]) if x_idx < len(row) else None
+                if x is None:
+                    continue  # Origin does not draw a point without its X
             xs.append(x)
             ys.append(y)
     return xs, ys
@@ -482,6 +508,31 @@ def _read_page_layout(graph_name: str):
     if vals["page_w"] <= 0 or vals["layer_w"] <= 0:
         return None
     return vals
+
+
+def set_graph_title(graph_name: str, title: str) -> None:
+    """Write ``title`` centred just above the active layer of ``graph_name``.
+
+    ``label -n title -s "..."`` made the option part of the text, and
+    ``title.x``/``title.y`` are axis values, so the title often landed off the
+    page. The text is set like an axis label, and the place in page units."""
+    # After create_graph the data workbook is still active; without this the
+    # title would be written into it.
+    activate_window(graph_name, "graph_name")
+    # The placeholder (re)creates the object, so a second title replaces the first.
+    if not (execute_labtalk("label -n title T;")
+            and execute_labtalk(f"title.text$ = {labtalk_label(title, 'title')};")):
+        msg = "Could not set the graph title."
+        raise ValueError(msg)
+    execute_labtalk("title.attach = 1;")  # 1 = page: stays put when the axes change
+    place = (
+        "title.left = (layer.left + layer.width / 2) / 100 * page.width - title.width / 2; "
+        "title.top = layer.top / 100 * page.height - title.height - page.height / 100;"
+    )
+    # Twice: Origin can clamp the first move (see _place_legend_outside).
+    if not (execute_labtalk(place) and execute_labtalk(place)):
+        msg = "The graph title was set, but could not be placed above the plot."
+        raise ValueError(msg)
 
 
 _OUTSIDE_RIGHT_EDGE_PCT = 66.0  # plot-box right edge after shrinking, % of page

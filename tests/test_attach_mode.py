@@ -79,3 +79,28 @@ def test_shim_attach_flag_reads_env(monkeypatch):
     assert ShimClient(allow_spawn=False)._attach is True
     monkeypatch.setenv("ORIGIN_PRO_MCP_ATTACH", "off")
     assert ShimClient(allow_spawn=False)._attach is False
+
+
+def test_attached_origin_is_not_autosaved_before_a_delete(tmp_path):
+    from origin_pro_mcp.autosave import AutosavePolicy
+    from origin_pro_mcp.daemon import Session
+
+    path = tmp_path / "mine.opju"
+    path.write_bytes(b"x")
+    for attached in (True, False):
+        fake = FakeOrigin()
+        fake.LTStr = {"%X": str(tmp_path), "%G": "mine"}.get
+        session = Session("s", lambda f=fake: f, _registry(),
+                          autosave_policy=AutosavePolicy())
+        session.attached = attached
+        session.start()
+        try:
+            done = []
+            for script in ("a = 1;", "delete b;"):
+                session.submit(script, "run_labtalk",
+                               {"script": script, "confirm": True}, done.append)
+            session.stop()
+            assert [r["ok"] for r in done] == [True, True], done
+            assert fake.saved_paths == ([] if attached else [str(path)])
+        finally:
+            session.stop()

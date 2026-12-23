@@ -4,7 +4,7 @@ import sys
 from mcp.server.fastmcp import FastMCP
 
 from .settings import load_settings
-from .skills import SERVER_INSTRUCTIONS
+from .skills import SERVER_INSTRUCTIONS, compact_schemas
 
 mcp = FastMCP("origin-pro", log_level="ERROR", instructions=SERVER_INSTRUCTIONS)
 
@@ -46,6 +46,7 @@ def main():
         run_stdio()
         return
     from . import server  # noqa: F401 — registers all tools
+    compact_schemas(mcp)
     mcp.run(transport="stdio")
 
 

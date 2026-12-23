@@ -5,9 +5,11 @@ import threading
 import time
 
 from ..app import mcp
+from ..autosave import reloads_open_project
 from ..origin_connection import (
     _close_instance,
     _connection_alive,
+    _same_path,
     activate_window,
     check_project_collision,
     drop_session_origin,
@@ -15,10 +17,12 @@ from ..origin_connection import (
     get_origin,
     get_remembered_project_path,
     graph_names,
+    open_project_file,
     peek_session_origin,
     release_session_origin,
     remember_project_path,
     require_graph,
+    save_project_file,
     session_origin_is_shared,
 )
 from ..labtalk_safe import (
@@ -44,9 +48,9 @@ def _project_page_count(o) -> int:
 
 
 def _current_project_location(o):
-    """Where an in-place ``Save("")`` would write: the remembered load/save
-    path, else Origin's ``%X`` (project folder). None if unknown."""
-    path = get_remembered_project_path()
+    """Where an in-place ``Save("")`` would write: the open project's file, else
+    Origin's ``%X`` (project folder). None if unknown."""
+    path = _in_place_target(o)
     if path:
         return path
     try:
@@ -93,8 +97,8 @@ def _backup_existing(path: str):
     bak = path + ".bak"
     key = os.path.normcase(os.path.abspath(path))
     done = _backed_up_this_session()
-    if key in done:
-        return bak if os.path.isfile(bak) else None
+    if key in done and os.path.isfile(bak):
+        return bak
     try:
         if os.path.isfile(path) and os.path.getsize(path) > 0:
             shutil.copy2(path, bak)
@@ -103,6 +107,16 @@ def _backup_existing(path: str):
     except OSError:
         pass
     return None
+
+
+def _backup_note(existed: bool, bak) -> str:
+    """How a save message ends: where the backup is, or that there is none."""
+    if bak:
+        return f" (backup: {bak})"
+    if existed:
+        return (" WARNING: the previous version could NOT be backed up (is the "
+                ".bak file locked or the disk full?), so it cannot be restored.")
+    return ""
 
 
 def _forget_backups() -> None:
@@ -117,62 +131,30 @@ def _in_place_target(o):
     Origin 2018 it saves but returns False ("no file location"). Saving to the
     explicit full path is still in place (no rename), so use that — the same
     approach autosave.save_in_place takes."""
-    path = get_remembered_project_path()
-    if path and os.path.isfile(path):
-        return path
-    try:
-        folder = o.LTStr("%X")
-        name = o.LTStr("%G")
-    except Exception:
-        return None
-    if not (folder and name):
-        return None
-    for ext in (".opju", ".opj"):
-        candidate = os.path.join(folder, name + ext)
-        if os.path.isfile(candidate):
-            return candidate
-    return None
-
-
-def _file_stamp(path: str):
-    """(mtime, size) of a file, or None if it does not exist.
-
-    The size is part of the stamp because Windows advances a file's mtime in
-    system-timer steps (often ~15 ms): two writes within one step can leave
-    the mtime unchanged, and the mtime alone would then report a real save
-    as "nothing written"."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return (st.st_mtime_ns, st.st_size)
+    return open_project_file(o, get_remembered_project_path())
 
 
 def _save_in_place(o, action: str):
-    """Save the open project over its own file. Returns ``(path, backup)``.
+    """Save the open project over its own file. Returns ``(path, note)``, the
+    note saying where the backup is or that there is none.
 
     Raises ValueError when the project has no file yet or Origin reports a
     failure that the file's modification time confirms."""
     path = _in_place_target(o)
     if path is None:
-        msg = (f"Origin could not {action}: the project has no file location yet. "
+        msg = (f"Origin could not {action}: the project has no file location yet, or it "
+               "cannot be determined. "
                "Pass file_path to save_project to save it somewhere.")
         raise ValueError(msg)
     require_writable_path(path, "the project's current file")
     bak = _backup_existing(path)
-    before = _file_stamp(path)
-    ok = bool(o.Save(path))
-    if not ok:
-        after = _file_stamp(path)
-        # Origin 2018 can return False even though it wrote the file.
-        ok = after is not None and after != before
-    if not ok:
+    if not save_project_file(o, path):
         msg = f"Origin could not save the project to {path}."
         if bak:
             msg += f" A backup is kept at {bak}."
         raise ValueError(msg)
-    remember_project_path(path)
-    return path, bak
+    remember_project_path(path, o)
+    return path, _backup_note(True, bak)
 
 @mcp.tool()
 def new_project() -> str:
@@ -230,18 +212,21 @@ def save_project(file_path: str = "") -> str:
         out_dir = os.path.dirname(path)
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
+        existed = os.path.isfile(path) and os.path.getsize(path) > 0
         bak = _backup_existing(path)  # safety net before overwriting
-        before = _file_stamp(path)
-        ok = bool(o.Save(path))
-        if not ok and os.path.isfile(path):
-            ok = _file_stamp(path) != before  # Origin 2018 may return False after writing
-        if not ok:
+        own = _in_place_target(o)
+        if existed and not bak and not (own and _same_path(own, path)):
+            msg = (f"Refusing to save: {path} is another project's file and could "
+                   "not be backed up first, so its content would be lost for good. "
+                   "Save to a new file name instead.")
+            raise ValueError(msg)
+        if not save_project_file(o, path):
             msg = f"Origin could not save the project to {path}."
             if bak:
                 msg += f" A pre-save backup was kept at {bak}."
             raise ValueError(msg)
-        remember_project_path(path)
-        return f"Project saved to: {path}" + (f" (backup: {bak})" if bak else "")
+        remember_project_path(path, o)
+        return f"Project saved to: {path}" + _backup_note(existed, bak)
     # No path -> save to the project's current location.
     if _project_page_count(o) == 0:
         msg = (
@@ -251,8 +236,8 @@ def save_project(file_path: str = "") -> str:
         )
         raise ValueError(msg)
     _require_current_location_writable(o, "save in place")
-    path, bak = _save_in_place(o, "save")
-    return f"Project saved to: {path}" + (f" (backup: {bak})" if bak else "")
+    path, note = _save_in_place(o, "save")
+    return f"Project saved to: {path}{note}"
 
 @mcp.tool()
 def close_origin(save: bool = False, confirm: bool = False) -> str:
@@ -435,7 +420,9 @@ def load_project(file_path: str) -> str:
 
     Save the current project first if it matters: Origin 2020 discards its
     unsaved changes, while Origin 2018 refuses to open another file until they
-    are saved or dropped (the error then says how). Before opening,
+    are saved or dropped (the error then says how). Reopening the file that is
+    already open goes back to its last saved state, so it is not autosaved first
+    (any other open project is). Before opening,
     the file is copied to ``<file>.bak`` (once per session per file), so the
     on-disk original stays recoverable whatever later saves do. When
     ORIGIN_PRO_MCP_ALLOWED_ROOTS is set, a file outside those folders is
@@ -466,7 +453,21 @@ def load_project(file_path: str) -> str:
     # because no tool of this server may overwrite it either.
     if is_writable_path(path):
         _backup_existing(path)
+    reopening = reloads_open_project(o, get_remembered_project_path(), path)
     if not o.Load(path):
+        if _project_page_count(o) == 0:  # the failed load dropped the old project
+            remember_project_path(None)
+        if reopening:
+            msg = (
+                f"Origin did not reopen {path}. It is the project that is open "
+                "now, and Origin 2018 refuses to reload it over unsaved "
+                "changes. To go back to the saved file, drop them with "
+                "run_labtalk('doc -s;', confirm=True) and load again. Do NOT "
+                "call save_project for this: it would write the current state, "
+                "including anything just deleted, into that file. Without "
+                "unsaved changes, the file may be damaged."
+            )
+            raise ValueError(msg)
         msg = (
             f"Origin could not open the project file: {path}. If the current "
             "project has unsaved changes, Origin 2018 refuses to replace it: "
@@ -485,13 +486,14 @@ def load_project(file_path: str) -> str:
     except Exception:
         pages = -1  # can't introspect (odd COM build) -> don't false-fail
     if pages == 0:
+        remember_project_path(None)  # whatever was open before is gone
         msg = (
             f"Origin reported success but the loaded project is empty "
             f"(no worksheets/graphs/matrices). This is the flaky empty-load; "
             f"retry load_project('{file_path}')."
         )
         raise ValueError(msg)
-    remember_project_path(path)
+    remember_project_path(path, o)
     message = f"Loaded project: {path}"
     # Warn (never block) if another live Origin still holds this same project —
     # saving from both would clobber. Pure string append from the session ledger.

@@ -12,8 +12,9 @@ On a tool call the forwarder:
 * sends a ``request`` frame with a fresh ``request_id`` over a cached connection
   (one per shim process, identified by a per-process ``session_id``);
 * reads the matching ``response`` (correlated by ``request_id``);
-* on a mid-call connection drop, attempts EXACTLY ONE reconnect, then raises a
-  clear, actionable error — never hangs (socket timeouts bound every wait).
+* reconnects once if the link is found dead BEFORE the request is sent. After
+  that the daemon may be running the call, so it is never sent again: a drop or
+  timeout raises a clear error instead (socket timeouts bound every wait).
 
 A background heartbeat timer pings the daemon every ``heartbeat_interval``
 seconds over the same connection, using the connection's send-lock so it never
@@ -29,7 +30,6 @@ import inspect
 import os
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import uuid
@@ -45,6 +45,7 @@ from .daemon import (
     iter_registered_tools,
     read_lockfile,
 )
+from .labtalk_safe import ALLOWED_ROOTS_ENV
 from .transport import FrameError
 
 HOST = "127.0.0.1"
@@ -55,14 +56,23 @@ HOST = "127.0.0.1"
 # --------------------------------------------------------------------------- #
 
 
-def _probe(host: str, port: int, token: str, timeout: float) -> bool:
-    """Return True if a daemon is accepting connections at host/port/token."""
+def _probe(host: str, port: int, token: str, timeout: float,
+           answers_ping: bool = False) -> bool:
+    """Return True if a daemon is accepting connections at host/port/token.
+
+    ``answers_ping`` (from the lockfile) means the daemon replies to a ping, so
+    the reply is required: after a crash another program may own the port. A
+    daemon from before that sends nothing back, and is taken at its word."""
     try:
         conn = transport.connect(host, port, token)
     except OSError:
         return False
     try:
         conn.settimeout(timeout)
+        if answers_ping:
+            conn.send_frame({"type": "ping"})
+            reply = conn.recv_frame()
+            return reply is not None and reply["type"] == "pong"
         conn.send_frame({"type": "heartbeat", "ts": time.time()})
         return True
     except (OSError, FrameError):
@@ -81,7 +91,7 @@ def _try_existing(lockfile_path: str,
     port, token = data.get("port"), data.get("token")
     if not port or not token:
         return None
-    if _probe(HOST, port, token, connect_timeout):
+    if _probe(HOST, port, token, connect_timeout, bool(data.get("answers_ping"))):
         return HOST, port, token
     return None
 
@@ -113,6 +123,23 @@ def _daemon_python() -> str:
     return candidate if os.path.isfile(candidate) else exe
 
 
+def _daemon_cwd(lockfile_path: str) -> str:
+    """Working directory for the daemon: the user's own lockfile folder.
+
+    ``python -m`` looks for modules in it first, so it must not be a folder
+    where other programs drop files (such as %TEMP%). NOT os.getcwd() either:
+    a shim launched from WSL inherits a UNC path (\\\\wsl.localhost\\...), which
+    Windows cannot use as a process CWD."""
+    folder = os.path.dirname(os.path.abspath(lockfile_path))
+    if not folder.startswith("\\\\"):
+        try:
+            os.makedirs(folder, exist_ok=True)
+            return folder
+        except OSError:
+            pass
+    return os.path.dirname(os.path.abspath(sys.executable))
+
+
 def _spawn_daemon(lockfile_path: str,
                   env_extra: Optional[dict] = None) -> None:
     """Spawn a fully detached daemon process (`python -m ...daemon`).
@@ -130,20 +157,18 @@ def _spawn_daemon(lockfile_path: str,
     env["PYTHONPATH"] = (
         pkg_parent + (os.pathsep + existing) if existing else pkg_parent
     )
+    env["PYTHONSAFEPATH"] = "1"  # Python 3.11+: do not import from the cwd
     if env_extra:
         env.update(env_extra)
 
+    cwd = _daemon_cwd(lockfile_path)
     kwargs = dict(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         close_fds=True,
         env=env,
-        # NOT os.getcwd(): when the shim is launched from WSL the inherited
-        # working directory is a UNC path (\\wsl.localhost\...), which Windows
-        # cannot use as a process CWD — it fails the spawn and flashes a console
-        # window. A local temp dir is always a valid Windows CWD.
-        cwd=tempfile.gettempdir(),
+        cwd=cwd,
     )
     if sys.platform == "win32":
         # If this shim runs inside a Job Object (the Python MCP SDK client puts
@@ -152,7 +177,7 @@ def _spawn_daemon(lockfile_path: str,
         # KILLED when the client closes. The daemon then never reaps, and its
         # Origin is left orphaned ("controlled by another program"). Spawn the
         # daemon outside the job via WMI instead; fall back to Popen on failure.
-        if _in_job_object() and _spawn_outside_job(env, tempfile.gettempdir()):
+        if _in_job_object() and _spawn_outside_job(env, cwd):
             return
         DETACHED_PROCESS = 0x00000008
         kwargs["creationflags"] = (
@@ -265,7 +290,8 @@ def ensure_daemon(lockfile_path: Optional[str] = None, *,
     and become connectable. Raises :class:`RuntimeError` on total failure.
     """
     if lockfile_path is None:
-        lockfile_path = default_lockfile_path()
+        lockfile_path = (os.environ.get("ORIGIN_PRO_MCP_LOCKFILE")
+                         or default_lockfile_path())
 
     # Global kill-switch: ORIGIN_PRO_MCP_NO_SPAWN lets an operator stop the
     # daemon from the process manager and keep it stopped — no tool call will
@@ -347,6 +373,14 @@ def _reconcile_call_timeout(call_timeout: float) -> float:
 # --------------------------------------------------------------------------- #
 
 
+_CHECK_FIRST = ("Check the project (e.g. list_worksheets) before calling it "
+                "again: repeating an import or a delete would do it twice.")
+
+
+class _NotSent(Exception):
+    """The request did not reach the daemon, so it is safe to send it again."""
+
+
 class ShimClient:
     """One persistent connection to the daemon for a single shim process.
 
@@ -404,8 +438,12 @@ class ShimClient:
             self._start_heartbeat(conn)
             return conn
 
-    def _reset_conn(self):
+    def _reset_conn(self, broken=None):
+        """Close the cached connection (only if it is ``broken``, when given:
+        another thread may already have replaced that one)."""
         with self._conn_lock:
+            if broken is not None and self._conn is not broken:
+                return
             self._stop_heartbeat()
             if self._conn is not None:
                 self._conn.close()
@@ -443,32 +481,66 @@ class ShimClient:
     # -- the forward path ---------------------------------------------------- #
 
     def call(self, name: str, kwargs: dict):
-        """Forward one tool call; reconnect exactly once on a dropped link."""
+        """Forward one tool call; reconnect once if it could not be sent."""
         last_exc = None
+        wait = self._wait_for(name, kwargs)
         for _attempt in range(2):
             conn = self._ensure_conn()
             try:
-                return self._exchange(conn, name, kwargs)
-            except (OSError, FrameError) as exc:
+                return self._exchange(conn, name, kwargs, wait)
+            except _NotSent as exc:
                 last_exc = exc
-                self._reset_conn()
+                self._reset_conn(conn)
+            except TimeoutError as exc:
+                # Keep the connection: closing it would end the session while
+                # the call is still running. A late reply is skipped by its id.
+                raise RuntimeError(
+                    f"No answer to {name!r} within {wait:.0f}s. "
+                    f"It may still be running. {_CHECK_FIRST}") from exc
+            except (OSError, FrameError) as exc:
+                self._reset_conn(conn)
+                raise RuntimeError(
+                    f"Lost the connection to the Origin daemon while {name!r} "
+                    f"was running ({exc}). It may have finished, in full or in "
+                    f"part. {_CHECK_FIRST}") from exc
         raise RuntimeError(
             f"Lost the connection to the Origin daemon while calling {name!r} "
             f"and one reconnect attempt also failed ({last_exc}). The daemon "
             "may have exited — retry the call to respawn it."
         )
 
-    def _exchange(self, conn, name: str, kwargs: dict):
+    def _wait_for(self, name: str, kwargs: dict) -> float:
+        """Seconds to wait for the reply: longer when run_labtalk brings its own
+        ``timeout``, which the daemon uses in place of the usual budget."""
+        own = (kwargs or {}).get("timeout") if name == "run_labtalk" else None
+        if not isinstance(own, (int, float)) or own <= 0:
+            return self._call_timeout
+        grace = _env_float("ORIGIN_PRO_MCP_DISPATCH_KILL_GRACE",
+                           DISPATCH_KILL_GRACE_DEFAULT) or 0.0
+        return max(self._call_timeout, own + max(grace, 0.0) + 15.0)
+
+    def _exchange(self, conn, name: str, kwargs: dict, wait: Optional[float] = None):
         request_id = uuid.uuid4().hex
         with self._call_lock:
-            conn.send_frame({
-                "type": "request",
-                "request_id": request_id,
-                "session_id": self._session_id,
-                "name": name,
-                "kwargs": kwargs or {},
-                "attach": self._attach,
-            })
+            if conn.peer_closed():
+                raise _NotSent("the daemon had closed the connection")
+            if wait is not None:
+                conn.settimeout(wait)
+            try:
+                conn.send_frame({
+                    "type": "request",
+                    "request_id": request_id,
+                    "session_id": self._session_id,
+                    "name": name,
+                    "kwargs": kwargs or {},
+                    "attach": self._attach,
+                    # This client's own write limit: the daemon may have been
+                    # started by another client, or before a settings change.
+                    "allowed_roots": os.environ.get(ALLOWED_ROOTS_ENV, ""),
+                })
+            except OSError as exc:
+                # An incomplete frame is never run, so sending again is safe.
+                raise _NotSent(str(exc)) from exc
             while True:
                 frame = conn.recv_frame()
                 if frame is None:
@@ -536,7 +608,8 @@ def build_shim_server(client: ShimClient, *, name: str = "origin-pro") -> FastMC
     (``list_skills`` / ``get_skill``) read bundled markdown only — no COM — so
     they are registered LOCALLY on the shim and never routed to the daemon.
     """
-    from .skills import SERVER_INSTRUCTIONS, SKILL_TOOL_NAMES, register_skills
+    from .skills import (
+        SERVER_INSTRUCTIONS, SKILL_TOOL_NAMES, compact_schemas, register_skills)
 
     shim = FastMCP(name, log_level="ERROR", instructions=SERVER_INSTRUCTIONS)
     for tool_name, real_fn in _real_registry().items():
@@ -545,6 +618,7 @@ def build_shim_server(client: ShimClient, *, name: str = "origin-pro") -> FastMC
         shim.add_tool(_make_forwarder(tool_name, real_fn, client),
                       name=tool_name)
     register_skills(shim)
+    compact_schemas(shim)
     return shim
 
 

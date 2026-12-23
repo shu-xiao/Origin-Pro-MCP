@@ -8,7 +8,6 @@ Safety: an isolated ``DispatchEx("Origin.Application")`` per test; never
 """
 import json
 import os
-import tempfile
 
 import pytest
 
@@ -47,13 +46,11 @@ def live_origin():
         clear_session_origin()
 
 
-def test_batch_import_directory_three_files(live_origin):
+def test_batch_import_directory_three_files(live_origin, tmp_path):
     from origin_pro_mcp.origin_connection import workbook_names
     from origin_pro_mcp.tools.worksheet import import_data
 
-    folder = tempfile.mkdtemp(
-        prefix="batch_", dir=r"C:\Users\swym4\probe_out\roundb_tests"
-    )
+    folder = str(tmp_path)
     stems = ["alpha", "beta", "gamma"]
     for s in stems:
         with open(os.path.join(folder, f"{s}.csv"), "w") as fh:

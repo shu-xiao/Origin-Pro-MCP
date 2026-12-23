@@ -33,7 +33,9 @@ from .labtalk_safe import (
     _LABTALK_CONFIRM_PATTERNS,
     _strip_strings_and_comments,
     is_writable_path,
+    windows_path,
 )
+from .origin_connection import _same_path, open_project_file, save_project_file
 
 # Tools that never mutate recoverable project state — they must NOT set has-work
 # and never trigger a snapshot.
@@ -180,6 +182,17 @@ class HasWorkTracker:
         self._has_work = False
 
 
+def reloads_open_project(origin, remembered_path, file_path) -> bool:
+    """True when ``load_project(file_path)`` reopens the project that is open
+    now. Saving first would replace the state the user wants to go back to."""
+    try:
+        path = open_project_file(origin, remembered_path)
+        return path is not None and _same_path(
+            path, windows_path(file_path, "file_path"))
+    except Exception:
+        return False
+
+
 def save_in_place(origin, remembered_path: Optional[str] = None) -> Optional[bool]:
     """Save the project to ITS OWN file — in place, same name. NOT a copy.
 
@@ -196,10 +209,10 @@ def save_in_place(origin, remembered_path: Optional[str] = None) -> Optional[boo
         project has no on-disk file yet (never saved), autosave is a no-op.
 
     ``origin.Save("")`` does NOT save when a path exists (verified on Origin 2020),
-    so we save to the project's actual full path: the remembered load/save path
-    when known, else reconstructed from the ``%X`` (folder) + ``%G`` (name)
-    LabTalk registers. Saving to the current path is in place — no rename, no
-    rebind.
+    so we save to the project's actual full path, see
+    :func:`~.origin_connection.open_project_file`: the remembered load/save path
+    while that project is still the open one, else the path Origin reports.
+    Saving to the current path is in place — no rename, no rebind.
 
     Returns a TRI-STATE result (issue #12 fix — a caller must be able to tell
     "nothing to protect" from "a real save attempt failed"):
@@ -217,16 +230,8 @@ def save_in_place(origin, remembered_path: Optional[str] = None) -> Optional[boo
         pages = -1
     if pages <= 0:
         return None  # empty/blanked project -> nothing to protect, never overwrite (N5)
-    path = remembered_path
-    if not path:
-        try:
-            folder = origin.LTStr("%X")
-            name = origin.LTStr("%G")
-            if folder and name:
-                path = os.path.join(folder, f"{name}.opju")
-        except Exception:
-            path = None
-    if not path or not os.path.isfile(path):
+    path = open_project_file(origin, remembered_path)
+    if path is None:
         return None  # never-saved project -> no in-place target; nothing to protect
     if not is_writable_path(path):
         # Outside ORIGIN_PRO_MCP_ALLOWED_ROOTS (e.g. an original on OneDrive):
@@ -234,6 +239,6 @@ def save_in_place(origin, remembered_path: Optional[str] = None) -> Optional[boo
         # project, so the on-disk file needs no protecting save.
         return None
     try:
-        return bool(origin.Save(path))
+        return save_project_file(origin, path)
     except Exception:
         return False
