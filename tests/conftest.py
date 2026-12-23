@@ -25,6 +25,13 @@ def _no_daemon_breakaway(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_user_settings(monkeypatch, tmp_path):
+    """Never read the developer's own settings.json."""
+    monkeypatch.setattr("origin_pro_mcp.settings.settings_path",
+                        lambda: str(tmp_path / "no-settings.json"))
+
+
+@pytest.fixture(autouse=True)
 def _fresh_backup_cycle():
     """save/load back each file up once per session; start every test fresh."""
     try:

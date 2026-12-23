@@ -21,6 +21,8 @@ import sys
 import types
 import typing
 
+from .settings import load_settings
+
 
 def _tools() -> dict:
     """Map of tool name -> underlying callable, from the FastMCP registry."""
@@ -92,6 +94,7 @@ def _format_tools(tools: dict) -> str:
 
 
 def main(argv: list | None = None) -> int:
+    load_settings()
     argv = list(sys.argv[1:] if argv is None else argv)
     tools = _tools()
 

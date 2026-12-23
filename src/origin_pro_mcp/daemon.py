@@ -38,6 +38,7 @@ from .origin_connection import (
     set_session_collision_reader, set_session_context_writer, set_session_origin,
     set_session_release_hook,
 )
+from .settings import load_settings
 from .transport import MAX_FRAME, Connection, FrameError, TcpServer
 
 OriginFactory = Callable[[], object]
@@ -3030,6 +3031,7 @@ def main(argv: Optional[list] = None) -> int:
     status 0 so the shim's auto-spawn race resolves cleanly. The lockfile path
     may be overridden via ``ORIGIN_PRO_MCP_LOCKFILE`` (used by the shim).
     """
+    load_settings()
     lockfile_path = os.environ.get("ORIGIN_PRO_MCP_LOCKFILE") or None
     _grace_env = os.environ.get("ORIGIN_PRO_MCP_RECONNECT_GRACE")
     reconnect_grace = float(_grace_env) if _grace_env is not None else DEFAULT_RECONNECT_GRACE

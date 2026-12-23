@@ -58,6 +58,17 @@ For the Claude Code command line alone: `/plugin install origin-pro --marketplac
 
 The server runs on the PC, so it works in Claude Code and in Cowork sessions that run on, or are linked to, that PC. It is not available in plain claude.ai chat, and it does not start in cloud (Linux) sessions. To change a setting such as `ORIGIN_PRO_MCP_IDLE_RELEASE` for every computer, add it to `env` in [`.mcp.json`](.mcp.json).
 
+**Settings for one computer**, such as the folders this server may write to, go in `%USERPROFILE%\.origin-pro-mcp\settings.json`. They do not follow the account, so set them on each PC; without `ORIGIN_PRO_MCP_ALLOWED_ROOTS`, writes are unrestricted there.
+
+```json
+{
+  "ORIGIN_PRO_MCP_ALLOWED_ROOTS": "C:\\Users\\YOU\\Documents\\Origin",
+  "ORIGIN_PRO_MCP_AUTOSAVE": "off"
+}
+```
+
+Every value is text in quotes, and backslashes are doubled. A variable set in the MCP config wins over this file. If the file cannot be read, the server does not start, so a typing error cannot silently lift the write limits. Changes apply when the daemon next starts.
+
 ## Quick Start
 
 > **Installing this fork?** The commands below (`uvx origin-pro-mcp`, `pip install origin-pro-mcp`, and the clone in Option C) install the **upstream** release from PyPI or GitHub, which does not include the changes listed in [About this fork](#about-this-fork). Use the `git+https://github.com/shu-xiao/Origin-Pro-MCP@origin2018-merged` form shown there instead; everything else in this section applies unchanged.
