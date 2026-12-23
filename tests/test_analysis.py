@@ -5,6 +5,7 @@ underlying private impls are exercised directly only where a sub-option
 (e.g. the smoothing sub-method) is not reachable through the dispatcher.
 """
 import json
+import re
 
 import pytest
 
@@ -95,6 +96,28 @@ def test_find_peaks_no_prior_columns_no_delete(fake_origin):
     fake_origin.worksheet_data = tuple((float(i), float(i)) for i in range(1, 12))
     transform("Book1", "Sheet1", 1, 2, method="find_peaks")
     assert "delete col" not in " ".join(fake_origin.executed)
+
+
+@pytest.mark.parametrize("names, x, y, deleted", [
+    # Old results left of real data stay, so no column moves.
+    (["X", "Y", "Peak X", "Peak Y", "X2", "Y2"], 5, 6, []),
+    # Only the results at the right end go.
+    (["X", "Y", "Peak X", "Peak Y", "X2", "Peak X", "Peak Y"], 1, 2, [7, 6]),
+    # Never the columns being analysed.
+    (["X", "Y", "Peak X", "Peak Y"], 3, 4, []),
+])
+def test_find_peaks_never_moves_a_data_column(fake_origin, names, x, y, deleted):
+    from origin_pro_mcp.tools.analysis import transform
+
+    fake_origin.LTStr = lambda q: next(
+        (n for i, n in enumerate(names, 1) if q == f"wks.col{i}.lname$"), "")
+    fake_origin.lt_vars["wks.ncols"] = len(names)
+    fake_origin.worksheet_data = tuple(
+        tuple(float(i) for _ in range(12)) for i in range(1, 12))
+    transform("Book1", "Sheet1", x, y, method="find_peaks")
+    # The fake sheet never changes, so look only at what happens before pkfind.
+    before = " ".join(fake_origin.executed).split("pkfind")[0]
+    assert [int(n) for n in re.findall(r"delete col\((\d+)\)", before)] == deleted
 
 
 def test_find_peaks_rejects_bad_direction(fake_origin):
