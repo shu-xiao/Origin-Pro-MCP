@@ -22,3 +22,8 @@ LICENSE text eol=lf
 *.bmp   binary
 *.opj   binary
 *.opju  binary
+
+# Downloaded straight from GitHub: cmd.exe needs CRLF.
+*.cmd -text
+*.mcpb binary
+*.zip binary
