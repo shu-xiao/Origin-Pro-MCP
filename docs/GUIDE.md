@@ -666,7 +666,7 @@ Pull the skill with `get_skill("publication-figure")` (or copy `src/origin_pro_m
 | Issue | Workaround |
 |-------|-----------|
 | Bold axis titles (`xb.bold`) doesn't exist | Use `\b(text)` markup in `xb.text$` |
-| `legend.text$` doesn't support multiline via COM | Set column Long Names, then `legend -r` |
+| `legend.text$ = "..."` in a script can't hold line breaks | Set a string variable through the COM `LTStr` property, then `legend.text$ = name$;` |
 | `legend.x/y` uses data coordinates, not % | Calculate from `layer.x.from/to` |
 | `%C` notation fails via COM | Use actual plot names from `DataPlots` |
 | `expGraph` needs `path:=`/`filename:=`/`overwrite:=replace` (a full path or missing args opens a dialog) | `export_graph` writes the file directly via `expGraph`, no clipboard involved |

@@ -120,7 +120,9 @@ def _plot_multipeak_fit(book, curve_sheet, target_graph, function, peaks):
     dict, or a note dict when the cumulative column is absent/undrawable."""
     import time
 
-    from .style_helpers import get_plot_names, place_legend_avoiding_data
+    from .style_helpers import (
+        get_plot_names, place_legend_avoiding_data, read_legend_texts, rebuild_legend,
+    )
 
     cols = _columns_by_longname(book, curve_sheet)
     cum_idx = next((i for i, ln in cols if ln == "Cumulative Fit Peak"), None)
@@ -137,6 +139,7 @@ def _plot_multipeak_fit(book, curve_sheet, target_graph, function, peaks):
     if curve_ws is not None and cum_idx <= curve_ws.Columns.Count:
         curve_ws.Columns.Item(cum_idx - 1).LongName = f"\\b({function.capitalize()} fit)"
 
+    legend_texts = read_legend_texts(target_graph)
     if not execute_labtalk(
         f"plotxy iy:=[{book}]{curve_sheet}!(1,{cum_idx}) plot:=200 "
         f"ogl:=[{target_graph}]Layer1;"
@@ -178,7 +181,7 @@ def _plot_multipeak_fit(book, curve_sheet, target_graph, function, peaks):
     time.sleep(0.2)
 
     # Adding plots rebuilds the legend with new entries — re-anchor it inside.
-    execute_labtalk(f"win -a {target_graph}; legend -r;")
+    rebuild_legend(target_graph, legend_texts)
     time.sleep(0.3)
     place_legend_avoiding_data(target_graph)
     return {
@@ -492,13 +495,17 @@ def curve_fit(
             curve_ws = get_origin().FindWorksheet(f"[{safe_book}]{curve_sheet}")
             if curve_ws is not None and curve_ws.Columns.Count > 1:
                 curve_ws.Columns.Item(1).LongName = f"\\b({safe_function.capitalize()} fit)"
+            from .style_helpers import (
+                get_plot_names, place_legend_avoiding_data, read_legend_texts,
+                rebuild_legend,
+            )
+            legend_texts = read_legend_texts(safe_target_graph)
             plotted = execute_labtalk(
                 f"plotxy iy:=[{safe_book}]{curve_sheet}!(1,2) plot:=200 "
                 f"ogl:=[{safe_target_graph}]Layer1;"
             )
             if plotted:
                 import time
-                from .style_helpers import get_plot_names, place_legend_avoiding_data
 
                 # `set` resolves plot names against the ACTIVE window —
                 # plotxy with ogl:= does not activate the graph itself
@@ -516,7 +523,7 @@ def curve_fit(
                     time.sleep(0.2)
                 # Adding a plot rebuilds the legend with a new entry, which
                 # can push the box outside the frame — re-anchor it
-                execute_labtalk(f"win -a {safe_target_graph}; legend -r;")
+                rebuild_legend(safe_target_graph, legend_texts)
                 time.sleep(0.3)
                 place_legend_avoiding_data(safe_target_graph)
                 result["fit_curve"] = {

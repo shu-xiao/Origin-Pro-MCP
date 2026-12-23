@@ -30,6 +30,8 @@ from .style_helpers import (
     get_plot_info,
     graph_layer_execute,
     read_layer_value,
+    read_legend_texts,
+    rebuild_legend,
     set_graph_title,
     settle_new_plots,
     verify_layer_value,
@@ -305,6 +307,7 @@ def add_plot_to_graph(
     require_worksheet(safe_book, safe_sheet)
     from .style_helpers import get_plot_info
     prior_count = len(get_plot_info(safe_graph_name))
+    legend_texts = read_legend_texts(safe_graph_name)
     data_ref = f"[{safe_book}]{safe_sheet}!({safe_x_col},{safe_y_col})"
     if y_error_col > 0:
         safe_error_col = positive_column(y_error_col, "y_error_col")
@@ -318,6 +321,8 @@ def add_plot_to_graph(
         )
         raise ValueError(msg)
     settle_new_plots(safe_graph_name, expected_min_plots=prior_count + 1)
+    if legend_texts:  # Origin dropped them when the plot was added
+        rebuild_legend(safe_graph_name, legend_texts)
     return f"Added {safe_plot_type} plot to {safe_graph_name}"
 
 @mcp.tool()
@@ -381,6 +386,7 @@ def remove_plot(graph_name: str, plot_index: int = 1) -> str:
     pname = infos[com_index]["name"]
     # Fresh, activated layer handle so this works on graphs loaded from a .opju,
     # not only in-session ones. Destroy() removes just this one DataPlot.
+    legend_texts = read_legend_texts(safe_graph)
     gl = acquire_graph_layer(safe_graph)
     try:
         gl.DataPlots.Item(com_index).Destroy()
@@ -388,6 +394,8 @@ def remove_plot(graph_name: str, plot_index: int = 1) -> str:
         msg = f"Origin could not remove plot {plot_index} ({pname}) from {safe_graph}: {exc}"
         raise ValueError(msg) from exc
     survivors = [p["name"] for p in get_plot_info(safe_graph)]
+    if legend_texts:
+        rebuild_legend(safe_graph, legend_texts)
     return (
         f"Removed data plot {plot_index} ({pname}) from {safe_graph}. "
         f"Remaining plots: {survivors}"
@@ -446,6 +454,7 @@ def set_error_bars(
 
     infos_before = get_plot_info(safe_graph)
     data_before = sum(1 for p in infos_before if not p["is_error"])
+    legend_texts = read_legend_texts(safe_graph)
 
     # 1. Plot the error column into the layer (so it is a "plotted dataset").
     if not execute_labtalk(
@@ -472,7 +481,7 @@ def set_error_bars(
         f"range __mcp_er = {ref}!col({safe_err}); "
         f"set __mcp_er {flag} __mcp_yr;"
     )
-    execute_labtalk(f"win -a {safe_graph}; legend -r;")
+    rebuild_legend(safe_graph, legend_texts)
 
     # 6. VERIFY the attach took. The single reliable signal (live-probed) is the
     #    error column's designation sticking; for Y the error plot also drops out
@@ -724,10 +733,12 @@ def _rescale_axis_to_data(graph_name: str, axis: str, is_log: bool) -> bool:
     exponents). For a log axis, non-positive points are dropped so the range
     can't collapse to a garbage decade like 1E-9. Best-effort: returns False
     (leaving Origin's auto range) when the data can't be read."""
-    from .style_helpers import _collect_xy
+    from .style_helpers import _collect_xy, edge_margin, error_bar_ends, pad_range
 
     try:
         xs, ys = _collect_xy(graph_name)
+        ys = ys + error_bar_ends(graph_name)
+        margin = edge_margin(graph_name)
     except Exception:
         return False
     vals = [v for v in (xs if axis == "x" else ys) if v is not None]
@@ -738,6 +749,7 @@ def _rescale_axis_to_data(graph_name: str, axis: str, is_log: bool) -> bool:
     lo, hi = min(vals), max(vals)
     if lo == hi:
         return False
+    lo, hi = pad_range(lo, hi, margin, is_log)
     return bool(graph_layer_execute(
         graph_name, f"layer.{axis}.from = {lo}; layer.{axis}.to = {hi};"
     ))
@@ -855,6 +867,7 @@ def add_second_y_axis(
     require_graph(safe_graph)
     require_worksheet(safe_book, safe_sheet)
     activate_window(safe_graph, "graph_name")
+    legend_texts = read_legend_texts(safe_graph)
     if not execute_labtalk("layadd type:=righty;"):
         msg = f"Could not add a right-Y layer to {safe_graph}."
         raise ValueError(msg)
@@ -889,7 +902,7 @@ def add_second_y_axis(
 
     from .style_helpers import place_legend_avoiding_data
 
-    execute_labtalk(f"win -a {safe_graph}; legend -r;")
+    rebuild_legend(safe_graph, legend_texts)
     execute_labtalk("legend.background = 0;")
     time.sleep(0.3)
     placement = place_legend_avoiding_data(safe_graph)

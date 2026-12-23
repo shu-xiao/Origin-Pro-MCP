@@ -264,8 +264,8 @@ def test_set_legend_entries_skips_error_plots(fake_origin):
 
     set_legend_entries("Graph1", ["Pristine"])
     columns = book.sheets[0].columns
-    assert columns[1].LongName == "Pristine"  # data column renamed
-    assert columns[2].LongName == ""  # error column untouched
+    assert fake_origin.legend_text == "\\l(1) Pristine"
+    assert [c.LongName for c in columns[1:]] == ["", ""]
 
 
 def test_position_legend_keeps_box_inside_frame(fake_origin):
@@ -651,7 +651,8 @@ def test_styling_reads_the_source_sheet_once(fake_origin, monkeypatch):
     assert "10 data plots styled" in style.apply_publication_style("Graph1")
     assert reads == ["[Book1]Sheet1"]
     assert len(fake_origin.get_worksheet_calls) == 1
-    assert [c.LongName for c in columns[1:3]] == ["\\b(Curve B)", "\\b(Curve C)"]
+    assert [c.LongName for c in columns[1:3]] == ["Curve B", "Curve C"]
+    assert fake_origin.legend_text.startswith("\\l(1) \\b(%(1))\r\n\\l(2) \\b(%(2))")
 
 
 def test_the_next_call_sees_changed_columns_and_data(fake_origin):
@@ -678,3 +679,114 @@ def test_styling_does_not_wait_for_every_curve(fake_origin, monkeypatch):
         style.apply_publication_style("Graph1")
         waits[curves] = sum(slept)
     assert waits[10] == waits[1]
+
+
+def _error_sheet(fake_origin):
+    """x 1..5, y 2..15 with error 3 on the last point (12 to 18)."""
+    _sheet(fake_origin, [3, 0, 2], [(1.0, 2.0, 0.5), (3.0, 8.0, None), (5.0, 15.0, 3.0)], "B")
+    fake_origin.graphs[0].plot_names = ["Book1_B", "Book1_C"]
+
+
+def test_error_bars_and_edge_points_stay_inside_the_frame(fake_origin):
+    """The axes ended exactly at the data: the first and last symbol were cut
+    in half and the last error bar lay outside the graph (Origin 2018)."""
+    from origin_pro_mcp.tools import style
+
+    _error_sheet(fake_origin)
+    cmds = " ".join(style._tight_axis_cmds("Graph1", None, None, None, None))
+    assert "layer.x.from = 0.84; layer.x.to = 5.16;" in cmds
+    assert "layer.y.from = 0.84; layer.y.to = 18.66;" in cmds
+
+
+def test_symbols_get_a_margin_and_lines_do_not(fake_origin):
+    from origin_pro_mcp.tools import style
+
+    _sheet(fake_origin, [3, 0], [(0.0, 0.0), (10.0, 100.0)], "B")
+    line = " ".join(style._tight_axis_cmds("Graph1", None, None, None, None))
+    assert "layer.x.from = 0.0; layer.x.to = 10.0;" in line
+    fake_origin.lt_vars["__mcpk"] = 2.0  # the plot has symbols
+    symbols = " ".join(style._tight_axis_cmds("Graph1", None, None, None, None))
+    assert "layer.x.from = -0.4; layer.x.to = 10.4;" in symbols
+
+
+def test_a_limit_the_caller_gave_gets_no_margin(fake_origin):
+    from origin_pro_mcp.tools import style
+
+    _error_sheet(fake_origin)
+    cmds = " ".join(style._tight_axis_cmds("Graph1", 0.0, None, 0.0, 20.0))
+    assert "layer.x.from = 0.0; layer.x.to = 5.2;" in cmds
+    assert "layer.y.from = 0.0; layer.y.to = 20.0;" in cmds
+
+
+def test_log_margin_stays_positive():
+    from origin_pro_mcp.tools.style_helpers import pad_range
+
+    lo, hi = pad_range(1.0, 1e5, 0.04, True)
+    assert 0.5 < lo < 1.0 and 1e5 < hi < 2e5
+
+
+def _three_curves(fake_origin):
+    """Data, error, data, data: the curves are plots 1, 3 and 4."""
+    _sheet(fake_origin, [3, 0, 2, 0, 0], [(1.0,) * 5, (2.0,) * 5], "B")
+    fake_origin.graphs[0].plot_names = [f"Book1_{c}" for c in "BCDE"]
+    return fake_origin.books[0].sheets[0].columns
+
+
+def test_legend_entries_skip_the_error_bar_number(fake_origin):
+    from origin_pro_mcp.tools.style import set_legend
+
+    _three_curves(fake_origin)
+    set_legend("Graph1", entries="One,at.%Al")
+    assert fake_origin.legend_text.split("\r\n") == [
+        "\\l(1) \\b(One)", "\\l(3) \\b(at.\\v(%)Al)", "\\l(4) \\b(%(4))"]
+
+
+def test_later_legend_changes_keep_the_entries(fake_origin):
+    from origin_pro_mcp.tools.style import apply_publication_style, set_legend
+
+    _three_curves(fake_origin)
+    set_legend("Graph1", entries="One,Two,Three")
+    before = fake_origin.legend_text
+    set_legend("Graph1", position="top-left")
+    assert fake_origin.legend_text == before
+    apply_publication_style("Graph1")
+    assert fake_origin.legend_text == before
+
+
+def test_legend_text_follows_its_curve_to_a_new_number(fake_origin):
+    """Origin drops custom texts when a plot is added or removed."""
+    from origin_pro_mcp.tools.style_helpers import read_legend_texts, rebuild_legend
+
+    _three_curves(fake_origin)
+    fake_origin.legend_text = "\\l(1) \\b(%(1))\r\n\\l(3) \\b(%(3))\r\n\\l(4) \\b(Three)"
+    kept = read_legend_texts("Graph1")
+    fake_origin.graphs[0].plot_names = ["Book1_D", "Book1_E", "Book1_F"]
+    rebuild_legend("Graph1", kept)
+    assert fake_origin.legend_text.split("\r\n") == [
+        "\\l(1) \\b(%(1))", "\\l(2) \\b(Three)", "\\l(3) \\b(%(3))"]
+
+
+def test_default_legend_is_left_alone_when_a_plot_is_added(fake_origin):
+    from origin_pro_mcp.tools.graph import add_plot_to_graph
+
+    _three_curves(fake_origin)
+    fake_origin.legend_text = "\\l(1) %(1)"
+    add_plot_to_graph("Graph1", "Book1", "Sheet1", 1, 2)
+    assert not any("legend -r" in s for s in fake_origin.executed)
+
+
+def test_markup_from_an_older_version_is_not_made_bold_twice(fake_origin):
+    from origin_pro_mcp.tools.style import apply_publication_style
+
+    _three_curves(fake_origin)[1].LongName = "\\b(R1)"
+    apply_publication_style("Graph1")
+    assert fake_origin.legend_text.split("\r\n")[:2] == ["\\l(1) %(1)", "\\l(3) \\b(%(3))"]
+
+
+def test_refused_legend_entries_are_reported(fake_origin):
+    from origin_pro_mcp.tools.style import set_legend
+
+    _three_curves(fake_origin)
+    fake_origin.execute_results["legend.text$ ="] = False
+    with pytest.raises(ValueError, match="did not accept the legend entries"):
+        set_legend("Graph1", entries="One")

@@ -71,7 +71,7 @@ doc -uw;
 
 ## Legends
 
-- Legend text comes from the columns' Long Names: set those, then `legend -r`. `set_legend` and `apply_publication_style` do this too, so an axis title built from the long name, such as `%(?Y)`, changes with it (2018); set axis titles afterwards with `axis`.
+- By default each legend line is `\l(n) %(n)`, the Long Name of plot n; error-bar plots count in n but have no line. `set_legend(entries=...)` writes its texts into the legend and leaves the Long Names alone. `legend -r`, or adding a plot by script, brings the Long Names back; the plot, fit, and style tools keep the texts. Renaming a column also changes an axis title built from it, such as `%(?Y)`.
 - To move a legend outside the frame, set `legend.attach = 1` and then `legend.left` TWICE; Origin clamps the first assignment back inside.
 
 ## Worksheets and data

@@ -1,11 +1,16 @@
 import math
+import re
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from ..labtalk_safe import labtalk_choice, labtalk_label, labtalk_name
+from ..labtalk_safe import (
+    labtalk_choice, labtalk_label, labtalk_name, labtalk_string, literal_percent,
+    validate_text_escapes,
+)
 from ..origin_connection import (
-    activate_window, execute_labtalk, get_lt_var, get_origin, graph_names,
-    sheet_names,
+    activate_window, execute_labtalk, get_lt_str, get_lt_var, get_origin, graph_names,
+    set_lt_str, sheet_names,
 )
 
 # COM Column.Type designation codes (Origin 2020 type library)
@@ -352,19 +357,98 @@ def verify_layer_value(graph_name: str, prop: str, expected: float, label: str) 
         raise ValueError(msg)
 
 
-@read_sources_once()
-def set_legend_entries(graph_name: str, entries: list) -> None:
-    """Set legend texts by writing column Long Names of the data plots.
+# A legend line: \\l(n) draws the symbol of plot n, or of plot n in layer m as
+# \\l(m.n). Error-bar plots have a number too, but no line.
+_LEGEND_LINE_RE = re.compile(r"\s*\\l\((\d+(?:\.\d+)?)\)\s*(.*)", re.IGNORECASE)
 
-    Error-bar plots are skipped so entries line up with data series.
-    """
+
+def _legend_lines(graph_name: str) -> list:
+    """[(plot number as text, text)] of the legend, [] if it can't be read."""
+    if not execute_labtalk(f"win -a {graph_name};"):
+        return []
+    set_lt_str("_opm_lg$", "")
+    if not execute_labtalk("_opm_lg$ = legend.text$;"):
+        return []
+    lines = (get_lt_str("_opm_lg$") or "").splitlines()
+    return [m.groups() for m in map(_LEGEND_LINE_RE.fullmatch, lines) if m]
+
+
+def _legend_plot_name(names: list, number: str):
+    """Name of the first-layer plot a legend line stands for, or None."""
+    layer, _, index = number.rpartition(".")
+    if layer not in ("", "1") or not 1 <= int(index) <= len(names):
+        return None
+    return names[int(index) - 1]
+
+
+def read_legend_texts(graph_name: str) -> dict:
+    """{plot name: legend text} for the texts that are not Origin's default.
+
+    Origin drops them when a plot is added or removed. Read them before that,
+    then hand them to ``rebuild_legend``."""
+    names = get_plot_names(graph_name)
+    kept = {}
+    for number, text in _legend_lines(graph_name):
+        name = _legend_plot_name(names, number)
+        if name is not None and text != f"%({number})":
+            # "%(#" stands for the plot's own number, which can change.
+            kept[name] = text.replace(f"%({number}", "%(#")
+    return kept
+
+
+@read_sources_once()
+def rebuild_legend(
+    graph_name: str, kept: dict | None = None, entries: list | None = None,
+    bold: bool = False,
+) -> bool:
+    """Rebuild the legend and write its texts into the legend itself, so that
+    the columns' Long Names stay as they are.
+
+    Each line gets, in this order: its text from ``entries`` (one per data plot
+    of the first layer), its text from ``kept`` (see ``read_legend_texts``), or
+    the column's Long Name, in bold if ``bold`` or if all kept texts are.
+    Returns False when Origin did not take the texts."""
     safe_graph_name = labtalk_name(graph_name, "graph_name")
-    data_plots = [p for p in get_plot_info(safe_graph_name) if not p["is_error"]]
-    for entry, plot in zip(entries, data_plots):
-        col = find_plot_column(plot["name"])
-        if col is not None:
-            col.LongName = entry
+    kept, entries = kept or {}, list(entries or [])
+    bold = bold or bool(kept) and all(t.startswith("\\b(") for t in kept.values())
     execute_labtalk(f"win -a {safe_graph_name}; legend -r;")
+    if not (kept or entries or bold):
+        return True
+    time.sleep(0.3)
+    infos = get_plot_info(safe_graph_name)
+    names = [p["name"] for p in infos]
+    numbers = [number for number, _text in _legend_lines(safe_graph_name)] or [
+        str(n) for n, p in enumerate(infos, 1) if not p["is_error"]]
+    lines = []
+    for number in numbers:
+        name = _legend_plot_name(names, number)
+        if name is not None and entries:
+            text = literal_percent(entries.pop(0))
+        elif name in kept:
+            text = kept[name].replace("%(#", f"%({number}")
+        else:
+            text = f"%({number})"
+            col = find_plot_column(name) if name else None
+            # Older versions wrote the markup into the Long Name itself.
+            if bold and not (col is not None and str(col.LongName).startswith("\\b(")):
+                text = f"\\b({text})"
+        lines.append(f"\\l({number}) {text}")
+    if not lines:
+        return False
+    return (set_lt_str("_opm_lt$", "\r\n".join(lines))
+            and bool(execute_labtalk("legend.text$ = _opm_lt$;")))
+
+
+def set_legend_entries(graph_name: str, entries: list) -> None:
+    """Set the legend texts of the data plots, in plot order. Error-bar plots
+    are skipped so entries line up with data series."""
+    for entry in entries:
+        validate_text_escapes(entry, "legend entry")
+        labtalk_string(entry, "legend entry")
+    if not rebuild_legend(graph_name, entries=entries, bold=True):
+        msg = (f"Origin did not accept the legend entries on {graph_name}. "
+               "The legend shows the columns' Long Names instead.")
+        raise ValueError(msg)
 
 
 def _read_legend_geometry(graph_name: str):
@@ -472,6 +556,73 @@ def _collect_xy(graph_name: str):
             xs.append(x)
             ys.append(y)
     return xs, ys
+
+
+def _plot_has_symbols(plot_name: str) -> bool:
+    """True when a plot renders symbols (scatter, line+symbol, area).
+
+    Read via `get -k`: symbol plots report >= 1, column/bar/line report 0.
+    Symbol commands (-k/-z) must never reach bar-type plots — they
+    corrupt the bars' pattern (observed on Origin 2020).
+    """
+    if not execute_labtalk(f"__mcpk = 0; get {plot_name} -k __mcpk;"):
+        return False
+    return get_lt_var("__mcpk") >= 1
+
+
+# Share of the axis length left free beyond the first and last symbol.
+_EDGE_MARGIN = 0.04
+
+
+@read_sources_once()
+def error_bar_ends(graph_name: str) -> list:
+    """Y values at both ends of every Y error bar. An error plot follows the
+    data plot it belongs to. Best-effort, like ``_collect_xy``."""
+    o = get_origin()
+    ends, y_source = [], None
+    for info in get_plot_info(graph_name):
+        book, _, short = info["name"].rpartition("_")
+        found = _find_source_column(o, book, short) if book else None
+        source = (f"[{book}]{found[0]}", found[1]) if found else None
+        if not info["is_error"]:
+            y_source = source
+            continue
+        if source is None or y_source is None or source[0] != y_source[0]:
+            continue
+        target, err_idx = source
+        data = _read_once(("data", target), lambda: o.GetWorksheet(target))
+        if not isinstance(data, (list, tuple)):
+            continue
+        for row in data:
+            if max(err_idx, y_source[1]) >= len(row):
+                continue
+            y, err = _cell_number(row[y_source[1]]), _cell_number(row[err_idx])
+            if y is not None and err is not None:
+                ends += [y - abs(err), y + abs(err)]
+    return ends
+
+
+def edge_margin(graph_name: str) -> float:
+    """Share of the axis to leave free at each end: 0 for lines alone, which
+    may touch the frame, else enough for a symbol."""
+    infos = get_plot_info(graph_name)
+    if any(p["is_error"] for p in infos) or any(
+            _plot_has_symbols(p["name"]) for p in infos):
+        return _EDGE_MARGIN
+    return 0.0
+
+
+def pad_range(lo: float, hi: float, margin: float, is_log: bool) -> tuple:
+    """(lo, hi) widened at both ends by ``margin`` of the axis length."""
+    if not margin:
+        return lo, hi
+    if is_log:
+        factor = (hi / lo) ** margin
+        return lo / factor, hi * factor
+    pad = (hi - lo) * margin
+    # Without the rounding 1.2 - 0.04 * 3 reads 1.0799999999999998 in Origin.
+    digits = 3 - math.floor(math.log10(abs(pad)))
+    return round(lo - pad, digits), round(hi + pad, digits)
 
 
 def _corner_rect(values: dict, corner: str, pad: float = 0.03):
