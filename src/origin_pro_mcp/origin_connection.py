@@ -3,6 +3,7 @@ import threading
 import time
 
 from .labtalk_safe import labtalk_name
+from .origin_install import require_origin
 
 # Per-thread COM proxy store. Each thread (e.g. a daemon session worker) holds
 # its own Origin instance, so the cached proxy never leaks across threads.
@@ -249,6 +250,7 @@ def get_origin():
                 "Run this MCP server on Windows, not WSL/Linux."
             )
             raise RuntimeError(msg) from exc
+        require_origin()
         try:
             origin = win32com.client.Dispatch("Origin.ApplicationSI")
         except pywintypes.com_error as exc:
