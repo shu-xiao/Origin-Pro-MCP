@@ -1,3 +1,5 @@
+import math
+
 from ..labtalk_safe import labtalk_choice, labtalk_name
 from ..origin_connection import (
     activate_window, execute_labtalk, get_lt_var, get_origin, graph_names,
@@ -365,6 +367,19 @@ def position_legend(graph_name: str, position: str) -> None:
 
 
 
+def _cell_number(value):
+    """A worksheet cell as a float, or None if it is empty or not a number.
+    Empty cells arrive as None or as Origin's missing-value markers (about
+    -1.23e-300, or 1e100 and up)."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or abs(number) >= 1e100 or 0 < abs(number) < 1e-290:
+        return None
+    return number
+
+
 def _collect_xy(graph_name: str):
     """(x, y) points of every non-error data plot, for legend placement.
 
@@ -390,14 +405,14 @@ def _collect_xy(graph_name: str):
         if not isinstance(data, (list, tuple)):
             continue
         for row in data:
-            try:
-                y = float(row[y_idx])
-            except (TypeError, ValueError, IndexError):
+            y = _cell_number(row[y_idx]) if y_idx < len(row) else None
+            if y is None:
                 continue
-            try:
-                x = float(row[x_idx]) if x_idx is not None else None
-            except (TypeError, ValueError, IndexError):
-                x = None
+            x = None
+            if x_idx is not None:
+                x = _cell_number(row[x_idx]) if x_idx < len(row) else None
+                if x is None:
+                    continue  # Origin does not draw a point without its X
             xs.append(x)
             ys.append(y)
     return xs, ys
