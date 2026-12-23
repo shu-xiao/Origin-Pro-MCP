@@ -341,8 +341,10 @@ def curve_fit(
 
     result = {"function": safe_function, "statistics": {}}
 
-    if safe_function == "line" and not safe_target_graph and not row_subrange:
-        # Use fitlr for linear regression (fast, no GUI)
+    if (safe_function == "line" and not safe_target_graph and not row_subrange
+            and y_error_col <= 0):
+        # Use fitlr for linear regression (fast, no GUI). It takes no error
+        # column, so a weighted fit needs NLFit.
         if not execute_labtalk(f"fitlr {sheet_ref}!col({safe_y_col});"):
             msg = (
                 f"Linear fit failed on {sheet_ref}!col({safe_y_col}). "
@@ -358,7 +360,7 @@ def curve_fit(
         return json.dumps(result, indent=2)
 
     if safe_function == "line":
-        # Drawing the fit curve needs the NLFit engine
+        # A fit curve, an X range or weights need the NLFit engine
         fdf_name, param_names = _LINE_NLFIT
     else:
         fdf_name, param_names = FITTING_FUNCTIONS[safe_function]
