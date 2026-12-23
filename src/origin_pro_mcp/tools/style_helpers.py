@@ -781,7 +781,9 @@ def remove_layer_legend(graph_name: str, layer: int) -> None:
     execute_labtalk(f"win -a {graph_name}; page.active = {layer};")
     execute_labtalk("label -r legend;")
     set_lt_str("_opm_lg$", "")
-    if execute_labtalk("_opm_lg$ = legend.text$;") and get_lt_str("_opm_lg$"):
+    # Without a legend Origin takes the property's name for its text.
+    if execute_labtalk("_opm_lg$ = legend.text$;") and get_lt_str(
+            "_opm_lg$") not in ("", "legend.text$"):
         execute_labtalk("legend.show = 0;")
     execute_labtalk("page.active = 1;")
 
@@ -803,16 +805,18 @@ def _right_axis_room(page_w: float, layer_left: float, layer_w: float) -> float:
     room = 0.0
     for layer in range(2, int(pages["nlayers"]) + 1 if pages else 2):
         execute_labtalk(f"page.active = {layer};")
-        box = _read_numbers({"l2_left": "layer.left", "l2_w": "layer.width"})
+        box = _read_numbers(
+            {"l2_unit": "layer.unit", "l2_left": "layer.left", "l2_w": "layer.width"})
         # A right axis lies on the same box as the first layer; a panel does not.
-        if box is None or abs(box["l2_left"] - layer_left) > 1 or abs(box["l2_w"] - layer_w) > 1:
+        # Unit 7 is % of the linked layer, 1 is % of the page.
+        same = (0.0, 100.0) if box and box["l2_unit"] == 7 else (layer_left, layer_w)
+        if box is None or abs(box["l2_left"] - same[0]) > 1 or abs(box["l2_w"] - same[1]) > 1:
             continue
-        title = _read_numbers({"yr_left": "yr.left", "yr_w": "yr.width", "yr_h": "yr.height"})
+        title = _read_numbers({"yr_left": "yr.left", "yr_w": "yr.width"})
         plot_right = (layer_left + layer_w) / 100.0 * page_w
         needed = _RIGHT_AXIS_ROOM_PCT / 100.0 * page_w
         if title is not None and title["yr_left"] > plot_right:
-            # The title is turned by 90 degrees: its shorter side lies along X.
-            needed = title["yr_left"] + min(title["yr_w"], title["yr_h"]) - plot_right
+            needed = title["yr_left"] + title["yr_w"] - plot_right
         room = max(room, needed)
     execute_labtalk("page.active = 1;")
     return room
@@ -835,10 +839,10 @@ def _place_legend_outside(graph_name: str) -> bool:
         return False
     page_w, page_h = vals["page_w"], vals["page_h"]
     legend_w, legend_h = vals["legend_w"], vals["legend_h"]
-    edge_pct = _OUTSIDE_RIGHT_EDGE_PCT
     axis_room = _right_axis_room(page_w, vals["layer_left"], vals["layer_w"])
-    if axis_room:  # the legend goes beyond the right axis, if there is room
-        edge_pct = min(edge_pct, 97.0 - (axis_room + legend_w) / page_w * 100.0)
+    # The legend goes beyond a right axis. A wide one makes the plot narrower.
+    edge_pct = min(_OUTSIDE_RIGHT_EDGE_PCT,
+                   97.0 - (axis_room + legend_w) / page_w * 100.0)
     new_w = edge_pct - vals["layer_left"]
     if new_w < 35.0:  # too cramped to free a usable strip
         return False
