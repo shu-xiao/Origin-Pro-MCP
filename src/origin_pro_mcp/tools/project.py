@@ -8,6 +8,7 @@ from ..app import mcp
 from ..origin_connection import (
     _close_instance,
     _connection_alive,
+    _same_path,
     activate_window,
     check_project_collision,
     drop_session_origin,
@@ -20,6 +21,7 @@ from ..origin_connection import (
     release_session_origin,
     remember_project_path,
     require_graph,
+    save_project_file,
     session_origin_is_shared,
 )
 from ..labtalk_safe import (
@@ -94,8 +96,8 @@ def _backup_existing(path: str):
     bak = path + ".bak"
     key = os.path.normcase(os.path.abspath(path))
     done = _backed_up_this_session()
-    if key in done:
-        return bak if os.path.isfile(bak) else None
+    if key in done and os.path.isfile(bak):
+        return bak
     try:
         if os.path.isfile(path) and os.path.getsize(path) > 0:
             shutil.copy2(path, bak)
@@ -104,6 +106,16 @@ def _backup_existing(path: str):
     except OSError:
         pass
     return None
+
+
+def _backup_note(existed: bool, bak) -> str:
+    """How a save message ends: where the backup is, or that there is none."""
+    if bak:
+        return f" (backup: {bak})"
+    if existed:
+        return (" WARNING: the previous version could NOT be backed up (is the "
+                ".bak file locked or the disk full?), so it cannot be restored.")
+    return ""
 
 
 def _forget_backups() -> None:
@@ -121,22 +133,9 @@ def _in_place_target(o):
     return open_project_file(o, get_remembered_project_path())
 
 
-def _file_stamp(path: str):
-    """(mtime, size) of a file, or None if it does not exist.
-
-    The size is part of the stamp because Windows advances a file's mtime in
-    system-timer steps (often ~15 ms): two writes within one step can leave
-    the mtime unchanged, and the mtime alone would then report a real save
-    as "nothing written"."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return (st.st_mtime_ns, st.st_size)
-
-
 def _save_in_place(o, action: str):
-    """Save the open project over its own file. Returns ``(path, backup)``.
+    """Save the open project over its own file. Returns ``(path, note)``, the
+    note saying where the backup is or that there is none.
 
     Raises ValueError when the project has no file yet or Origin reports a
     failure that the file's modification time confirms."""
@@ -148,19 +147,13 @@ def _save_in_place(o, action: str):
         raise ValueError(msg)
     require_writable_path(path, "the project's current file")
     bak = _backup_existing(path)
-    before = _file_stamp(path)
-    ok = bool(o.Save(path))
-    if not ok:
-        after = _file_stamp(path)
-        # Origin 2018 can return False even though it wrote the file.
-        ok = after is not None and after != before
-    if not ok:
+    if not save_project_file(o, path):
         msg = f"Origin could not save the project to {path}."
         if bak:
             msg += f" A backup is kept at {bak}."
         raise ValueError(msg)
     remember_project_path(path, o)
-    return path, bak
+    return path, _backup_note(True, bak)
 
 @mcp.tool()
 def new_project() -> str:
@@ -218,18 +211,21 @@ def save_project(file_path: str = "") -> str:
         out_dir = os.path.dirname(path)
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
+        existed = os.path.isfile(path) and os.path.getsize(path) > 0
         bak = _backup_existing(path)  # safety net before overwriting
-        before = _file_stamp(path)
-        ok = bool(o.Save(path))
-        if not ok and os.path.isfile(path):
-            ok = _file_stamp(path) != before  # Origin 2018 may return False after writing
-        if not ok:
+        own = _in_place_target(o)
+        if existed and not bak and not (own and _same_path(own, path)):
+            msg = (f"Refusing to save: {path} is another project's file and could "
+                   "not be backed up first, so its content would be lost for good. "
+                   "Save to a new file name instead.")
+            raise ValueError(msg)
+        if not save_project_file(o, path):
             msg = f"Origin could not save the project to {path}."
             if bak:
                 msg += f" A pre-save backup was kept at {bak}."
             raise ValueError(msg)
         remember_project_path(path, o)
-        return f"Project saved to: {path}" + (f" (backup: {bak})" if bak else "")
+        return f"Project saved to: {path}" + _backup_note(existed, bak)
     # No path -> save to the project's current location.
     if _project_page_count(o) == 0:
         msg = (
@@ -239,8 +235,8 @@ def save_project(file_path: str = "") -> str:
         )
         raise ValueError(msg)
     _require_current_location_writable(o, "save in place")
-    path, bak = _save_in_place(o, "save")
-    return f"Project saved to: {path}" + (f" (backup: {bak})" if bak else "")
+    path, note = _save_in_place(o, "save")
+    return f"Project saved to: {path}{note}"
 
 @mcp.tool()
 def close_origin(save: bool = False, confirm: bool = False) -> str:

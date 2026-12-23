@@ -379,8 +379,12 @@ def test_apply_publication_style_uses_explicit_axis_bounds(fake_origin, monkeypa
     scripts = []
     monkeypatch.setattr(style, "graph_layer_execute",
                         lambda g, s: scripts.append(s) or True)
+    checked = []
+    monkeypatch.setattr(style, "verify_layer_value",
+                        lambda g, prop, value, label: checked.append((prop, value)))
 
     style.apply_publication_style("Graph1", x_min=1.0, x_max=9.0)
+    assert checked == [("layer.x.from", 1.0), ("layer.x.to", 9.0)]
     joined = " ".join(scripts)
     # Explicit bounds win over the data extent.
     assert "layer.x.from = 1.0;" in joined
@@ -493,3 +497,91 @@ def test_delete_graph_unknown_lists_open_graphs(fake_origin):
 
     with pytest.raises(ValueError, match="Open graphs: Graph1"):
         delete_graph("Ghost")
+
+
+# --- axis ranges come from the drawn data ------------------------------------ #
+
+
+def _sheet(fake_origin, types, rows, plot):
+    from fakes import FakeBook, FakeColumn, FakeGraph, FakeSheet
+
+    columns = [FakeColumn(chr(65 + i), col_type=t) for i, t in enumerate(types)]
+    fake_origin.books = [FakeBook("Book1", [FakeSheet("Sheet1", columns)])]
+    fake_origin.graphs = [FakeGraph("Graph1", plot_names=[f"Book1_{plot}"])]
+    fake_origin.worksheet_data = rows
+
+
+def test_empty_cells_do_not_stretch_the_axes(fake_origin):
+    from origin_pro_mcp.tools.style_helpers import _collect_xy
+
+    _sheet(fake_origin, [3, 0], [
+        (1.0, 5.0), (2.0, -1.23456789e-300), (3.0, 1.7e308), (None, 6.0),
+        (1.7e308, 6.0), (4.0, 0.0), (5.0,)], "B")
+    assert _collect_xy("Graph1") == ([1.0, 4.0], [5.0, 0.0])
+
+
+@pytest.mark.parametrize("plot, xs", [("B", [1.0]), ("D", [100.0])])
+def test_each_curve_uses_its_own_x_column(fake_origin, plot, xs):
+    from origin_pro_mcp.tools.style_helpers import _collect_xy
+
+    _sheet(fake_origin, [3, 0, 3, 0], [(1.0, 2.0, 100.0, 200.0)], plot)
+    assert _collect_xy("Graph1")[0] == xs
+
+
+def test_log_axis_range_stays_positive(fake_origin, monkeypatch):
+    from origin_pro_mcp.tools import style
+
+    monkeypatch.setattr(style, "_collect_xy", lambda g: ([0.0, 5.0], [-1.0, 0.0, 10.0, 900.0]))
+    monkeypatch.setattr(style, "_is_log_axis", lambda g, axis: axis == "y")
+    cmds = " ".join(style._tight_axis_cmds("Graph1", None, None, None, None))
+    assert "layer.y.from = 10.0; layer.y.to = 900.0;" in cmds
+    assert "layer.y.inc" not in cmds and "layer.x.inc" in cmds
+    with pytest.raises(ValueError, match="logarithmic"):
+        style.apply_publication_style("Graph1", y_min=0.0)
+
+
+def test_refused_axis_range_is_reported(fake_origin):
+    from fakes import FakeGraph
+    from origin_pro_mcp.tools.style import apply_publication_style
+
+    fake_origin.graphs = [FakeGraph("Graph1", frozen=True)]
+    with pytest.raises(ValueError, match="x_max did not take effect"):
+        apply_publication_style("Graph1", x_max=9.0)
+
+
+def test_color_names_match_origins_color_list():
+    # https://docs.originlab.com/labtalk/ref/list-of-colors/
+    from origin_pro_mcp.tools.style import COLOR_MAP
+
+    assert (COLOR_MAP["orange"], COLOR_MAP["purple"], COLOR_MAP["gray"]) == (15, 10, 20)
+
+
+# --- exported files ---------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("name, given, written, fmt", [
+    ("fig.pdf", "", "fig.pdf", "pdf"),
+    ("fig", "", "fig.png", "png"),
+    ("fig", "eps", "fig.eps", "eps"),
+    ("fig.JPEG", "", "fig.jpg", "jpg"),
+    ("sample_1.5K", "", "sample_1.5K.png", "png"),
+])
+def test_export_format_follows_the_file_name(name, given, written, fmt):
+    from origin_pro_mcp.tools.graph import _export_target
+
+    assert _export_target(f"C:\\x\\{name}", given) == (f"C:\\x\\{written}", fmt)
+
+
+def test_export_rejects_a_format_that_contradicts_the_name():
+    from origin_pro_mcp.tools.graph import _export_target
+
+    with pytest.raises(ValueError, match="ends in .pdf but format is 'png'"):
+        _export_target("C:\\x\\fig.pdf", "png")
+
+
+def test_export_worksheet_writes_text_files_only(fake_origin, tmp_path):
+    from origin_pro_mcp.tools.worksheet import export_worksheet
+
+    with pytest.raises(ValueError, match="must end in .csv"):
+        export_worksheet("Book1", "Sheet1", str(tmp_path / "run.bat"))
+    assert list(tmp_path.iterdir()) == []

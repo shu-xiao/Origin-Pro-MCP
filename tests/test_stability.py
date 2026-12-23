@@ -27,17 +27,13 @@ def test_spawn_log_roundtrip(tmp_path):
 
 # --- startup sweep reclaims spawn-logged orphans ------------------------------
 
-def _no_live_origin(monkeypatch):
-    """Simulate "no live Origin on this machine" so the sweep falls back to
-    ``is_alive``. Without this, a real Origin the developer has open (detected
-    since the image list includes the COM-registered name, e.g. ORIGIN~1.EXE)
-    makes the fake PIDs look non-Origin, and the sweep rightly skips them."""
-    monkeypatch.setattr("origin_pro_mcp.daemon._origin_process_pids", lambda: set())
+def _live_origins(monkeypatch, *pids):
+    monkeypatch.setattr("origin_pro_mcp.daemon._origin_process_pids", lambda: set(pids))
 
 
 def test_startup_sweep_kills_spawnlog_orphans(tmp_path, monkeypatch):
     monkeypatch.setenv("ORIGIN_PRO_MCP_SWEEP_ORPHANS", "1")
-    _no_live_origin(monkeypatch)
+    _live_origins(monkeypatch, 4242, 4243)
     log = str(tmp_path / "spawned-pids.log")
     record_spawned_pid(4242, log)
     record_spawned_pid(4243, log)
@@ -47,9 +43,7 @@ def test_startup_sweep_kills_spawnlog_orphans(tmp_path, monkeypatch):
     killed = []
     d._terminate = lambda pid: killed.append(pid)
 
-    # No lockfile; _origin_process_pids() is empty on non-Windows so the sweep
-    # falls back to is_alive (report both alive).
-    d._startup_sweep(str(tmp_path / "no_such_lockfile.json"), is_alive=lambda p: True)
+    d._startup_sweep(str(tmp_path / "no_such_lockfile.json"))
 
     assert set(killed) == {4242, 4243}
     assert read_spawned_pids(log) == []  # log cleared after sweep
@@ -57,7 +51,7 @@ def test_startup_sweep_kills_spawnlog_orphans(tmp_path, monkeypatch):
 
 def test_startup_sweep_skips_dead_pids(tmp_path, monkeypatch):
     monkeypatch.setenv("ORIGIN_PRO_MCP_SWEEP_ORPHANS", "1")
-    _no_live_origin(monkeypatch)
+    _live_origins(monkeypatch, 500)
     log = str(tmp_path / "spawned-pids.log")
     record_spawned_pid(500, log)
     record_spawned_pid(501, log)
@@ -66,9 +60,9 @@ def test_startup_sweep_skips_dead_pids(tmp_path, monkeypatch):
     d._spawn_log_path = log
     killed = []
     d._terminate = lambda pid: killed.append(pid)
-    d._startup_sweep(str(tmp_path / "none.json"), is_alive=lambda p: p == 500)
+    d._startup_sweep(str(tmp_path / "none.json"))
 
-    assert killed == [500]  # only the alive one
+    assert killed == [500]  # only the one that is an Origin
 
 
 def test_startup_sweep_preserves_by_default(tmp_path):
@@ -80,7 +74,7 @@ def test_startup_sweep_preserves_by_default(tmp_path):
     d._spawn_log_path = log
     killed = []
     d._terminate = lambda pid: killed.append(pid)
-    d._startup_sweep(str(tmp_path / "none.json"), is_alive=lambda p: True)
+    d._startup_sweep(str(tmp_path / "none.json"))
     assert killed == []                       # nothing force-killed
     assert read_spawned_pids(log) == []       # log reset for the new daemon
 

@@ -6,7 +6,7 @@ from ..origin_connection import (
     require_graph,
 )
 from ..labtalk_safe import (
-    labtalk_choice, labtalk_name, labtalk_string, positive_int,
+    labtalk_choice, labtalk_name, labtalk_string, literal_percent, positive_int,
     validate_text_escapes,
 )
 from .style_helpers import (
@@ -15,9 +15,11 @@ from .style_helpers import (
     get_plot_info,
     graph_layer_execute,
     place_legend_avoiding_data,
+    read_layer_value,
     require_data_plots,
     set_legend_entries,
     settle_new_plots,
+    verify_layer_value,
 )
 
 # Per-plot-index default symbol shape, used when symbol_shape is 0/None (auto).
@@ -44,9 +46,10 @@ PASTEL_RGB = [
 ]
 
 COLOR_MAP = {
+    # https://docs.originlab.com/labtalk/ref/list-of-colors/
     "black": 1, "red": 2, "green": 3, "blue": 4,
-    "cyan": 5, "magenta": 6, "yellow": 7, "orange": 19,
-    "purple": 13, "gray": 8, "grey": 8,
+    "cyan": 5, "magenta": 6, "yellow": 7, "orange": 15,
+    "purple": 10, "gray": 20, "grey": 20,
 }
 
 # LabTalk `set -w` line-width units are tiny (~200 units per point,
@@ -105,6 +108,11 @@ def _nice_increment(low: float, high: float):
     return best[1] if best else None
 
 
+def _is_log_axis(graph_name: str, axis: str) -> bool:
+    # layer.x.type / layer.y.type: 1 = linear, 2 = log10, 8 = ln, 9 = log2
+    return read_layer_value(graph_name, f"layer.{axis}.type") in (2.0, 8.0, 9.0)
+
+
 def _tight_axis_cmds(
     graph_name: str,
     x_min: float | None,
@@ -119,7 +127,8 @@ def _tight_axis_cmds(
     TIGHT (no padding, so the curve touches the axes; if the data starts at 0
     the axis starts at 0) plus a capped tick increment. Never raises: when the
     data can't be read (or an axis has no usable points) that axis is left on
-    Origin's auto range.
+    Origin's auto range. A log axis uses the positive data only and keeps
+    Origin's own tick spacing (an increment there counts decades).
     """
     try:
         xs, ys = _collect_xy(graph_name)
@@ -132,12 +141,21 @@ def _tight_axis_cmds(
         ("x", x_min, x_max, x_vals),
         ("y", y_min, y_max, ys),
     ):
+        is_log = _is_log_axis(graph_name, prefix)
+        if is_log:
+            values = [v for v in values if v > 0]
         lo = lo_opt if lo_opt is not None else (min(values) if values else None)
         hi = hi_opt if hi_opt is not None else (max(values) if values else None)
         if lo is None or hi is None:
+            # One bound was asked for, but the data gives no other one.
+            for end, bound in (("from", lo_opt), ("to", hi_opt)):
+                if bound is not None:
+                    cmds.append(f"layer.{prefix}.{end} = {bound};")
             continue
+        if lo == hi:
+            continue  # a single value has no range
         cmds.append(f"layer.{prefix}.from = {lo}; layer.{prefix}.to = {hi};")
-        inc = _nice_increment(lo, hi)
+        inc = None if is_log else _nice_increment(lo, hi)
         if inc is not None:
             cmds.append(f"layer.{prefix}.inc = {inc};")
     return cmds
@@ -157,6 +175,7 @@ def _set_axis_title_verified(
     read-back actually containing the label words, with an activate + settle
     retry. Returns True when verified, False otherwise (caller must NOT claim
     the label was set)."""
+    label_text = literal_percent(label_text)
     safe = labtalk_string("\\b(" + label_text + ")", obj)
     for attempt in range(3):
         activate_window(graph_name, "graph_name")
@@ -565,9 +584,22 @@ def apply_publication_style(
     # at 0) + readable tick spacing (~4 major intervals). Explicit min/max
     # override the data extent. Best-effort: unreadable data leaves the axis
     # on Origin's auto range.
+    for axis, low, high in (("x", x_min, x_max), ("y", y_min, y_max)):
+        if any(v is not None and v <= 0 for v in (low, high)) and _is_log_axis(
+                safe_graph_name, axis):
+            msg = (f"{axis}_min and {axis}_max must be above 0: the {axis} axis of "
+                   f"{safe_graph_name} is logarithmic.")
+            raise ValueError(msg)
     range_cmds = _tight_axis_cmds(safe_graph_name, x_min, x_max, y_min, y_max)
-    if range_cmds:
-        graph_layer_execute(safe_graph_name, " ".join(range_cmds))
+    if range_cmds and not graph_layer_execute(safe_graph_name, " ".join(range_cmds)):
+        cosmetic_notes.append("axis range")
+    # A range the caller asked for must be there; the automatic one is a nicety.
+    for prop, value, name in (
+        ("x.from", x_min, "x_min"), ("x.to", x_max, "x_max"),
+        ("y.from", y_min, "y_min"), ("y.to", y_max, "y_max"),
+    ):
+        if value is not None:
+            verify_layer_value(safe_graph_name, f"layer.{prop}", float(value), name)
 
     # 4. Ticks — inward, minor ticks on, proper lengths (structural → raise)
     if not graph_layer_execute(safe_graph_name,
@@ -738,7 +770,7 @@ def _bold_text_object(obj: str) -> None:
     current = get_lt_str(f"{obj}.text$")
     if not current or current.startswith("\\b(") or '"' in current:
         return
-    execute_labtalk(f'{obj}.text$ = {labtalk_string(chr(92) + "b(" + current + ")", obj)};')
+    execute_labtalk(f'{obj}.text$ = {labtalk_string(chr(92) + "b(" + literal_percent(current) + ")", obj)};')
 
 
 @mcp.tool()

@@ -212,3 +212,34 @@ def test_load_that_leaves_an_empty_project_forgets_the_old_path(fake_origin, tmp
     with pytest.raises(ValueError, match="empty"):
         load_project(str(b))
     assert get_remembered_project_path() is None
+
+
+def _no_backups(monkeypatch):
+    from origin_pro_mcp.tools import project
+
+    def refuse(*_a):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(project.shutil, "copy2", refuse)
+
+
+def test_save_says_when_there_is_no_backup(fake_origin, tmp_path, monkeypatch):
+    from origin_pro_mcp.tools.project import load_project, save_project
+    real = tmp_path / "study.opju"
+    real.write_bytes(b"ORIG" * 1000)
+    _no_backups(monkeypatch)
+    load_project(str(real))
+    assert "could NOT be backed up" in save_project()
+    assert "could NOT be backed up" in save_project(str(real))
+    assert "WARNING" not in save_project(str(tmp_path / "new.opju"))
+
+
+def test_other_projects_file_is_not_overwritten_without_backup(
+        fake_origin, tmp_path, monkeypatch):
+    from origin_pro_mcp.tools.project import save_project
+    other = tmp_path / "other.opju"
+    other.write_bytes(b"OTHER" * 1000)
+    _no_backups(monkeypatch)
+    with pytest.raises(ValueError, match="could not be backed up"):
+        save_project(str(other))
+    assert fake_origin.saved_paths == []

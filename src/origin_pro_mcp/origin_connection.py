@@ -198,6 +198,30 @@ def _reported_project(origin):
         return None
 
 
+def _file_stamp(path):
+    """(mtime, size) of a file, or None if it does not exist.
+
+    The size is part of the stamp because Windows advances a file's mtime in
+    system-timer steps (often ~15 ms): two writes within one step can leave
+    the mtime unchanged, and the mtime alone would then report a real save
+    as "nothing written"."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def save_project_file(origin, path) -> bool:
+    """``origin.Save(path)``; True if the file was written. Origin 2018 can
+    return False although it wrote the file, so a changed file counts too."""
+    before = _file_stamp(path)
+    if origin.Save(path):
+        return True
+    after = _file_stamp(path)
+    return after is not None and after != before
+
+
 def _same_path(a, b) -> bool:
     return (os.path.normcase(os.path.abspath(a))
             == os.path.normcase(os.path.abspath(b)))

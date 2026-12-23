@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import inspect
 import os
+import socket
 import threading
 import time
 
@@ -22,7 +23,7 @@ import pytest
 from fakes import FakeOrigin
 
 from origin_pro_mcp import shim
-from origin_pro_mcp.daemon import Daemon, default_terminate_process, read_lockfile
+from origin_pro_mcp.daemon import Daemon, default_terminate_process, read_lockfile, write_lockfile
 
 
 # --------------------------------------------------------------------------- #
@@ -400,3 +401,38 @@ def test_run_labtalk_timeout_extends_the_wait(monkeypatch):
     assert conn.timeouts[-1] == 635
     client.call("run_labtalk", {"script": "a=1;"})
     assert conn.timeouts[-1] == 45
+
+
+# --------------------------------------------------------------------------- #
+# DISCOVERY AND SPAWN                                                          #
+# --------------------------------------------------------------------------- #
+
+
+def test_lockfile_pointing_at_another_program_is_ignored(tmp_path):
+    lockfile = str(tmp_path / "daemon.json")
+    with socket.create_server(("127.0.0.1", 0)) as other:  # accepts, says nothing
+        port = other.getsockname()[1]
+        write_lockfile(lockfile, port=port, token="t", pid=1, child_pids=[])
+        assert shim._try_existing(lockfile, connect_timeout=0.2) is None
+
+
+def test_running_daemon_answers_the_probe(in_process_daemon):
+    daemon, _factory, lockfile = in_process_daemon()
+    assert shim._try_existing(lockfile, 2.0) == ("127.0.0.1", daemon.port, daemon.token)
+
+
+def test_daemon_does_not_start_in_the_temp_folder(tmp_path, monkeypatch):
+    started = {}
+    monkeypatch.setattr(shim.subprocess, "Popen", lambda args, **kw: started.update(kw))
+    monkeypatch.setattr(shim, "_in_job_object", lambda: False)
+    folder = tmp_path / "private"
+    shim._spawn_daemon(str(folder / "daemon.json"))
+    assert started["cwd"] == str(folder) and folder.is_dir()
+    assert started["env"]["PYTHONSAFEPATH"] == "1"
+
+
+def test_calls_carry_the_clients_write_limit(monkeypatch):
+    monkeypatch.setenv("ORIGIN_PRO_MCP_ALLOWED_ROOTS", "C:\\out")
+    conn = _ScriptedConn()
+    _scripted_client(monkeypatch, conn).call("save_project", {})
+    assert conn.sent[0]["allowed_roots"] == "C:\\out"

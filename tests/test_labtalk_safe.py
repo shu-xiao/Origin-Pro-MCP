@@ -201,3 +201,36 @@ def test_windows_path_still_accepts_a_quoted_path():
     from origin_pro_mcp.labtalk_safe import windows_path
 
     assert windows_path('"C:\\my data\\a.png"', "file_path") == "C:\\my data\\a.png"
+
+
+@pytest.mark.parametrize("script", [
+    "window -cd Book1;", "wi -c Book1;", "document -n;", "docu -s;", "dele a;",
+    "de col(2);", "a=1; de a;", "lab -r x;",
+    "run.file(a.ogs);", "run.LoadOC(a.c);", "run.python(x);", "run.addOC(a.c);",
+])
+def test_full_names_and_abbreviations_need_confirmation(script):
+    assert classify_labtalk_script(script)[1] is True
+
+
+@pytest.mark.parametrize("script", [
+    "window -a Book1;", "document -uw;", "de = 3;", "x = de + 1;", "do {a++;} while(a<3);",
+    "wing = 1 - c;", "label -s hello;",
+])
+def test_similar_harmless_scripts_run_freely(script):
+    assert classify_labtalk_script(script)[1] is False
+
+
+def test_full_command_names_also_trigger_the_autosave():
+    from origin_pro_mcp.autosave import classify_autosave_labtalk
+
+    assert classify_autosave_labtalk("window -cd Book1;")
+    assert classify_autosave_labtalk("document -n;")
+
+
+def test_percent_sign_before_a_letter_stays_literal():
+    from origin_pro_mcp.labtalk_safe import labtalk_label, labtalk_text
+
+    assert labtalk_label("at.%Al", "t") == '"at.\\v(%)Al"'
+    assert labtalk_text("at.%Al", "t") == '"at."+char(37)$+"Al"'
+    for same in ("50 %", "%(?Y)", "Yield (%)"):
+        assert labtalk_label(same, "t") == labtalk_text(same, "t") == f'"{same}"'

@@ -169,7 +169,10 @@ class TcpServer:
         self._token = token
         self._handshake_timeout = handshake_timeout
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # Windows has SO_EXCLUSIVEADDRUSE; SO_REUSEADDR there would let another
+        # program bind the same port.
+        option = getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR)
+        self._sock.setsockopt(socket.SOL_SOCKET, option, 1)
         self._sock.bind((host, port))
         self._sock.listen(backlog)
         self.host, self.port = self._sock.getsockname()

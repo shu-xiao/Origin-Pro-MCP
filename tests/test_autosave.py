@@ -339,3 +339,19 @@ def test_daemon_autosave_off_by_default(tmp_path):
     finally:
         conn.close()
         d.stop()
+
+
+def test_save_in_place_counts_a_written_file_as_saved(tmp_path):
+    # Origin 2018: Save() writes the file yet returns False.
+    from origin_pro_mcp.autosave import save_in_place
+
+    path = tmp_path / "p.opju"
+    path.write_bytes(b"old")
+    fake = FakeOrigin()
+
+    def save(target):
+        path.write_bytes(b"newer content")
+        return False
+
+    fake.Save = save
+    assert save_in_place(fake, str(path)) is True

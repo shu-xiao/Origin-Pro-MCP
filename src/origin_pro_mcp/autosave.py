@@ -34,7 +34,7 @@ from .labtalk_safe import (
     _strip_strings_and_comments,
     is_writable_path,
 )
-from .origin_connection import open_project_file
+from .origin_connection import open_project_file, save_project_file
 
 # Tools that never mutate recoverable project state — they must NOT set has-work
 # and never trigger a snapshot.
@@ -227,6 +227,6 @@ def save_in_place(origin, remembered_path: Optional[str] = None) -> Optional[boo
         # project, so the on-disk file needs no protecting save.
         return None
     try:
-        return bool(origin.Save(path))
+        return save_project_file(origin, path)
     except Exception:
         return False

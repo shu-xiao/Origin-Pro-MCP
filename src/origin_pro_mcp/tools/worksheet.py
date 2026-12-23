@@ -927,6 +927,8 @@ def transpose_worksheet(book_name: str, sheet_name: str, output_book: str = "") 
     return f"Transposed {src} into [{name}]{'Sheet1' if output_book else safe_sheet}"
 
 
+# Text files only: a sheet's text must not be written as, say, a .bat file.
+_EXPORT_EXTENSIONS = {"", ".csv", ".txt", ".dat", ".tsv", ".asc"}
 _EXPORT_DELIMITERS = {",": ",", "tab": "\t", "\t": "\t", ";": ";", "|": "|", " ": " "}
 
 
@@ -942,7 +944,8 @@ def export_worksheet(
     Args:
         book_name: Workbook name
         sheet_name: Sheet name
-        file_path: Output path (Windows or WSL style)
+        file_path: Output path (Windows or WSL style): .csv, .txt, .dat, .tsv
+            or .asc
         delimiter: ",", "tab", ";", "|", or " "
 
     Returns:
@@ -957,6 +960,10 @@ def export_worksheet(
         msg = "delimiter must be one of: ',', 'tab', ';', '|', ' '."
         raise ValueError(msg)
     path = writable_path(file_path, "file_path")
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in _EXPORT_EXTENSIONS:
+        msg = f"file_path must end in .csv, .txt, .dat, .tsv or .asc, got '{ext}'."
+        raise ValueError(msg)
     o = get_origin()
     data = o.GetWorksheet(target)
     if not isinstance(data, (list, tuple)):

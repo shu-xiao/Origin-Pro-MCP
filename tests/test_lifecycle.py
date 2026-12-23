@@ -415,9 +415,8 @@ def test_idle_self_exit_shuts_down_and_removes_lockfile(lifecycle, tmp_path):
 
 def test_startup_sweep_kills_surviving_child_pids(lifecycle, tmp_path, monkeypatch):
     monkeypatch.setenv("ORIGIN_PRO_MCP_SWEEP_ORPHANS", "1")
-    # No live Origin on this machine -> the sweep falls back to is_alive (a real
-    # Origin the developer has open would otherwise make the fake PIDs non-Origin).
-    monkeypatch.setattr("origin_pro_mcp.daemon._origin_process_pids", lambda: set())
+    # 66666 is gone, or now belongs to another program -> must NOT be killed.
+    monkeypatch.setattr("origin_pro_mcp.daemon._origin_process_pids", lambda: {55555})
     start, _client = lifecycle
     lockfile = str(tmp_path / "daemon.json")
     # A stale lockfile left by a crashed daemon, recording a still-alive child.
@@ -426,11 +425,8 @@ def test_startup_sweep_kills_surviving_child_pids(lifecycle, tmp_path, monkeypat
 
     killed: list[int] = []
 
-    def is_alive(pid):
-        return pid == 55555  # 66666 already dead -> must NOT be killed
-
     daemon, _ = start(
-        FakeFactory(), is_alive=is_alive,
+        FakeFactory(),
         terminate=lambda pid: killed.append(pid),
         recovery_dir=str(tmp_path / "recovery"), lockfile_path=lockfile,
     )

@@ -5,6 +5,7 @@ underlying private impls are exercised directly only where a sub-option
 (e.g. the smoothing sub-method) is not reachable through the dispatcher.
 """
 import json
+import re
 
 import pytest
 
@@ -171,3 +172,37 @@ def test_frequency_count_requires_bins(fake_origin):
 
     with pytest.raises(ValueError, match="requires bin_min"):
         stats("Book1", "Sheet1", op="frequency", col=1)
+
+
+def test_interpolating_the_interp_book_keeps_its_data(fake_origin):
+    from fakes import FakeBook
+    from origin_pro_mcp.tools.analysis import transform
+
+    fake_origin.books.append(FakeBook("Interp"))
+    fake_origin.CreatePage = lambda *a: "Interp1"
+    transform("Interp", "Sheet1", 1, 2, method="interpolate", num_points=10)
+    joined = " ".join(fake_origin.executed)
+    assert "wks.nrows = 0" not in joined
+    assert "ox:=[Interp1]Sheet1!col(2)" in joined
+
+
+@pytest.mark.parametrize("names, x, y, deleted", [
+    # Old results left of real data stay, so no column moves.
+    (["X", "Y", "Peak X", "Peak Y", "X2", "Y2"], 5, 6, []),
+    # Only the results at the right end go.
+    (["X", "Y", "Peak X", "Peak Y", "X2", "Peak X", "Peak Y"], 1, 2, [7, 6]),
+    # Never the columns being analysed.
+    (["X", "Y", "Peak X", "Peak Y"], 3, 4, []),
+])
+def test_find_peaks_never_moves_a_data_column(fake_origin, names, x, y, deleted):
+    from origin_pro_mcp.tools.analysis import transform
+
+    fake_origin.LTStr = lambda q: next(
+        (n for i, n in enumerate(names, 1) if q == f"wks.col{i}.lname$"), "")
+    fake_origin.lt_vars["wks.ncols"] = len(names)
+    fake_origin.worksheet_data = tuple(
+        tuple(float(i) for _ in range(12)) for i in range(1, 12))
+    transform("Book1", "Sheet1", x, y, method="find_peaks")
+    # The fake sheet never changes, so look only at what happens before pkfind.
+    before = " ".join(fake_origin.executed).split("pkfind")[0]
+    assert [int(n) for n in re.findall(r"delete col\((\d+)\)", before)] == deleted

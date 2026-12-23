@@ -30,7 +30,6 @@ import inspect
 import os
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import uuid
@@ -46,6 +45,7 @@ from .daemon import (
     iter_registered_tools,
     read_lockfile,
 )
+from .labtalk_safe import ALLOWED_ROOTS_ENV
 from .transport import FrameError
 
 HOST = "127.0.0.1"
@@ -56,14 +56,23 @@ HOST = "127.0.0.1"
 # --------------------------------------------------------------------------- #
 
 
-def _probe(host: str, port: int, token: str, timeout: float) -> bool:
-    """Return True if a daemon is accepting connections at host/port/token."""
+def _probe(host: str, port: int, token: str, timeout: float,
+           answers_ping: bool = False) -> bool:
+    """Return True if a daemon is accepting connections at host/port/token.
+
+    ``answers_ping`` (from the lockfile) means the daemon replies to a ping, so
+    the reply is required: after a crash another program may own the port. A
+    daemon from before that sends nothing back, and is taken at its word."""
     try:
         conn = transport.connect(host, port, token)
     except OSError:
         return False
     try:
         conn.settimeout(timeout)
+        if answers_ping:
+            conn.send_frame({"type": "ping"})
+            reply = conn.recv_frame()
+            return reply is not None and reply["type"] == "pong"
         conn.send_frame({"type": "heartbeat", "ts": time.time()})
         return True
     except (OSError, FrameError):
@@ -82,7 +91,7 @@ def _try_existing(lockfile_path: str,
     port, token = data.get("port"), data.get("token")
     if not port or not token:
         return None
-    if _probe(HOST, port, token, connect_timeout):
+    if _probe(HOST, port, token, connect_timeout, bool(data.get("answers_ping"))):
         return HOST, port, token
     return None
 
@@ -114,6 +123,23 @@ def _daemon_python() -> str:
     return candidate if os.path.isfile(candidate) else exe
 
 
+def _daemon_cwd(lockfile_path: str) -> str:
+    """Working directory for the daemon: the user's own lockfile folder.
+
+    ``python -m`` looks for modules in it first, so it must not be a folder
+    where other programs drop files (such as %TEMP%). NOT os.getcwd() either:
+    a shim launched from WSL inherits a UNC path (\\\\wsl.localhost\\...), which
+    Windows cannot use as a process CWD."""
+    folder = os.path.dirname(os.path.abspath(lockfile_path))
+    if not folder.startswith("\\\\"):
+        try:
+            os.makedirs(folder, exist_ok=True)
+            return folder
+        except OSError:
+            pass
+    return os.path.dirname(os.path.abspath(sys.executable))
+
+
 def _spawn_daemon(lockfile_path: str,
                   env_extra: Optional[dict] = None) -> None:
     """Spawn a fully detached daemon process (`python -m ...daemon`).
@@ -131,20 +157,18 @@ def _spawn_daemon(lockfile_path: str,
     env["PYTHONPATH"] = (
         pkg_parent + (os.pathsep + existing) if existing else pkg_parent
     )
+    env["PYTHONSAFEPATH"] = "1"  # Python 3.11+: do not import from the cwd
     if env_extra:
         env.update(env_extra)
 
+    cwd = _daemon_cwd(lockfile_path)
     kwargs = dict(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         close_fds=True,
         env=env,
-        # NOT os.getcwd(): when the shim is launched from WSL the inherited
-        # working directory is a UNC path (\\wsl.localhost\...), which Windows
-        # cannot use as a process CWD — it fails the spawn and flashes a console
-        # window. A local temp dir is always a valid Windows CWD.
-        cwd=tempfile.gettempdir(),
+        cwd=cwd,
     )
     if sys.platform == "win32":
         # If this shim runs inside a Job Object (the Python MCP SDK client puts
@@ -153,7 +177,7 @@ def _spawn_daemon(lockfile_path: str,
         # KILLED when the client closes. The daemon then never reaps, and its
         # Origin is left orphaned ("controlled by another program"). Spawn the
         # daemon outside the job via WMI instead; fall back to Popen on failure.
-        if _in_job_object() and _spawn_outside_job(env, tempfile.gettempdir()):
+        if _in_job_object() and _spawn_outside_job(env, cwd):
             return
         DETACHED_PROCESS = 0x00000008
         kwargs["creationflags"] = (
@@ -509,6 +533,9 @@ class ShimClient:
                     "name": name,
                     "kwargs": kwargs or {},
                     "attach": self._attach,
+                    # This client's own write limit: the daemon may have been
+                    # started by another client, or before a settings change.
+                    "allowed_roots": os.environ.get(ALLOWED_ROOTS_ENV, ""),
                 })
             except OSError as exc:
                 # An incomplete frame is never run, so sending again is safe.

@@ -418,3 +418,25 @@ def test_peer_closed():
     assert a.peer_closed() is True
     a.close()
     assert a.peer_closed() is True
+
+
+def test_windows_port_is_exclusive(monkeypatch):
+    used = []
+
+    class FakeSocket:
+        def setsockopt(self, level, option, value):
+            used.append(option)
+
+        def bind(self, address):
+            pass
+
+        def listen(self, backlog):
+            pass
+
+        def getsockname(self):
+            return ("127.0.0.1", 1)
+
+    monkeypatch.setattr(transport.socket, "SO_EXCLUSIVEADDRUSE", -5, raising=False)
+    monkeypatch.setattr(transport.socket, "socket", lambda *a: FakeSocket())
+    TcpServer(TOKEN)
+    assert used == [-5]

@@ -16,8 +16,9 @@ from ..origin_connection import (
 )
 from ..labtalk_safe import (
     labtalk_choice,
+    labtalk_label,
     labtalk_name,
-    labtalk_text,
+    literal_percent,
     validate_text_escapes,
     positive_column,
     positive_int,
@@ -79,7 +80,7 @@ def _designate_error_column(book: str, sheet: str, col: int) -> None:
     execute_labtalk(f"wks.col{col}.type = 3;")
 
 
-def export_graph_to_file(graph_name: str, file_path: str, format: str = "png") -> str:
+def export_graph_to_file(graph_name: str, file_path: str, format: str = "") -> str:
     """Export one graph directly to a file. Shared by export tools.
 
     Writes the file via Origin's expGraph X-Function with NO clipboard, so
@@ -156,7 +157,7 @@ def create_graph(
     def _set_title():
         if title:
             execute_labtalk(
-                f"label -n title -s {labtalk_text(title, 'title')}; "
+                f"label -n title -s {labtalk_label(title, 'title')}; "
                 "title.x = 50; title.y = 95;"
             )
 
@@ -599,15 +600,15 @@ def _set_axis_labels_impl(
     safe_graph_name = labtalk_name(graph_name, "graph_name")
     activate_window(safe_graph_name, "graph_name")
     if x_label:
-        if not execute_labtalk(f"xb.text$ = {labtalk_text(x_label, 'x_label')};"):
+        if not execute_labtalk(f"xb.text$ = {labtalk_label(x_label, 'x_label')};"):
             msg = f"Could not set the x-axis label on {safe_graph_name}."
             raise ValueError(msg)
     if y_label:
-        if not execute_labtalk(f"yl.text$ = {labtalk_text(y_label, 'y_label')};"):
+        if not execute_labtalk(f"yl.text$ = {labtalk_label(y_label, 'y_label')};"):
             msg = f"Could not set the y-axis label on {safe_graph_name}."
             raise ValueError(msg)
     if title:
-        if not execute_labtalk(f"label -n title -s {labtalk_text(title, 'title')}; title.x = 50; title.y = 95;"):
+        if not execute_labtalk(f"label -n title -s {labtalk_label(title, 'title')}; title.x = 50; title.y = 95;"):
             msg = f"Could not set the title on {safe_graph_name}."
             raise ValueError(msg)
     return f"Updated labels for {safe_graph_name}"
@@ -640,13 +641,13 @@ def _set_border_axis_title_impl(graph_name: str, side: str, label: str) -> str:
         obj, layer = "yr", 2
     else:  # top
         obj, layer = "xt", 1
-    safe = labtalk_text(label, "label")
+    safe = labtalk_label(label, "label")
     got = ""
     for attempt in range(3):
         execute_labtalk(f"win -a {safe_graph}; page.active={layer};")
         execute_labtalk(f"{obj}.text$ = {safe};")
         got = get_lt_str(f"{obj}.text$") or ""
-        if label in got:
+        if literal_percent(label) in got:
             return f"Set {side}-axis title on {safe_graph} (layer {layer})"
         if attempt < 2:
             time.sleep(0.3)
@@ -699,7 +700,7 @@ def _set_axis_range_impl(
 def _export_graph_impl(
     graph_name: str,
     file_path: str,
-    format: str = "png",
+    format: str = "",
 ) -> str:
     """Export a graph at the default ~1200px-wide size (aspect ratio kept).
 
@@ -713,17 +714,12 @@ def _export_graph_impl(
                    C:\\Users\\me\\fig1.png or /mnt/c/Users/me/fig1.png).
                    Missing directories are created.
         format: Output format. Raster: png, jpg, tif, bmp. Vector: pdf, eps,
-                emf. Used as the file extension when file_path has none.
+                emf. Empty = taken from file_path, else png.
 
     Returns:
         Path to exported file
     """
-    safe_format = labtalk_choice(format.lower(), EXPORT_FORMATS, "format")
-    path = windows_path(file_path, "file_path")
-    if not os.path.splitext(path)[1]:
-        path = f"{path}.{safe_format}"
-
-    out = export_graph_to_file(graph_name, path, format=safe_format)
+    out = export_graph_to_file(graph_name, file_path, format=format)
     size = os.path.getsize(out)
     return f"Exported to: {out} ({size} bytes)"
 
@@ -1003,10 +999,31 @@ def _add_text_annotation_impl(
     require_graph(safe_graph)
     activate_window(safe_graph, "graph_name")
     execute_labtalk("layer1;")
-    if not execute_labtalk(f"label -p {float(x)} {float(y)} -n {safe_name} {text};"):
+    if not execute_labtalk(f"label -p {float(x)} {float(y)} -n {safe_name} {literal_percent(text)};"):
         msg = f"Could not add the annotation to {safe_graph}."
         raise ValueError(msg)
     return f"Added annotation '{text}' at ({x}, {y}) on {safe_graph}"
+
+
+def _export_target(file_path: str, format: str) -> tuple[str, str]:
+    """(final path, format) of an image export.
+
+    expGraph always writes the extension of its format, so the two must agree:
+    the format comes from the file name if none is given, and a name without an
+    image extension ("fig", "sample_1.5K") gets one."""
+    path = windows_path(file_path, "file_path")
+    root, ext = os.path.splitext(path)
+    ext = ext[1:].lower()
+    named = {"jpeg": "jpg", "tiff": "tif"}.get(ext, ext)
+    if named not in EXPORT_FORMATS:
+        named = ""
+        root = path
+    chosen = labtalk_choice((format or named or "png").lower(), EXPORT_FORMATS, "format")
+    if named and named != chosen:
+        msg = (f"file_path ends in .{ext} but format is '{chosen}'. Leave format out "
+               "to use the file's extension, or change one of them.")
+        raise ValueError(msg)
+    return f"{root}.{chosen}", chosen
 
 
 def _export_via_expgraph(
@@ -1014,7 +1031,7 @@ def _export_via_expgraph(
     file_path: str,
     *,
     width: int,
-    format: str = "png",
+    format: str = "",
 ) -> str:
     """Export one graph directly to an image file via Origin's expGraph.
 
@@ -1026,16 +1043,11 @@ def _export_via_expgraph(
     Raises ValueError with a friendly message on failure.
     """
     safe_graph = labtalk_name(graph_name, "graph_name")
-    safe_format = labtalk_choice(format.lower(), EXPORT_FORMATS, "format")
+    path, safe_format = _export_target(file_path, format)
     require_graph(safe_graph)
     activate_window(safe_graph, "graph_name")
-    path = windows_path(file_path, "file_path")
-    if not os.path.splitext(path)[1]:
-        path = f"{path}.{safe_format}"
-    # Check the final path, as in save_project, and also the file expGraph
-    # really writes: it always uses the extension of `format`.
+    # Check the final path, extension included, as in save_project.
     require_writable_path(path, "file_path")
-    require_writable_path(f"{os.path.splitext(path)[0]}.{safe_format}", "file_path")
     out_dir = os.path.dirname(path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -1070,7 +1082,7 @@ def _export_graph_sized_impl(
     graph_name: str,
     file_path: str,
     width: int = 1200,
-    format: str = "png"
+    format: str = ""
 ) -> str:
     """Export a graph to an image at a chosen pixel WIDTH (expGraph).
 
@@ -1639,7 +1651,7 @@ def colormap(
 def export_graph(
     graph_name: str,
     file_path: str,
-    format: str = "png",
+    format: str = "",
     width: int = 0,
     sized: bool = False,
 ) -> str:
@@ -1654,7 +1666,8 @@ def export_graph(
             are created.
         format: Output format. Raster: png, jpg, tif, bmp. Vector (journal
             submission): pdf, eps, emf. Vector formats are resolution-
-            independent and ignore width.
+            independent and ignore width. Empty (default) = taken from the
+            extension of file_path, or png if it has none.
         width: Output raster pixel WIDTH. 0 (default) = auto ~1200px wide. Any
             value > 0 is applied — no sized=True needed. The HEIGHT always
             follows the graph's aspect ratio (Origin's expGraph cannot set an
