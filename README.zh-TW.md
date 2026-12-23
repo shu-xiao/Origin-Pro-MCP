@@ -12,7 +12,7 @@
 
 1. **[下載 origin-pro.mcpb](https://github.com/shu-xiao/Origin-Pro-MCP/raw/main/install/origin-pro.mcpb)**
 2. 在 Claude 打開 **Settings > Extensions**，把檔案拖進去。
-3. 按 **Install**，這樣就完成了，下面的步驟都不用做。
+3. 按 **Install**，這樣就完成了，可以直接跳到[試試看](#試試看)。
 
 ## 其他 AI 程式
 

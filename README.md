@@ -12,7 +12,7 @@ Tell your AI assistant what you want, and it plots, fits, and exports in **Origi
 
 1. **[Download origin-pro.mcpb](https://github.com/shu-xiao/Origin-Pro-MCP/raw/main/install/origin-pro.mcpb)**
 2. In Claude, open **Settings > Extensions** and drag the file onto the page.
-3. Click **Install**. That is all; skip the rest of the setup.
+3. Click **Install**. That is all. Go to [Try it](#try-it).
 
 ## Other AI apps
 
