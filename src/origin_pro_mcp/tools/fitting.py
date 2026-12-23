@@ -74,6 +74,19 @@ def _read_tree_value(node: str):
     return get_lt_var("__mcpread")
 
 
+def _end_fit_with_report() -> None:
+    """End the NLFit session and write the fit report + fitted curve sheets.
+
+    Origin then asks "Do you want to switch to the report sheet?", and that
+    modal dialog blocks every later call until somebody answers it. ``type -mb
+    0`` answers No; ``type -me`` turns the messages back on. It is sent on its
+    own so that it also runs when ``nlend`` fails."""
+    try:
+        execute_labtalk("type -mb 0; nlend output:=1;")
+    finally:
+        execute_labtalk("type -me;")
+
+
 def _read_param_entry(node: str) -> dict:
     """{"value", "std_error"} for one result-tree parameter node, each key
     present only when it reads back as a real number (the missing-value
@@ -424,7 +437,7 @@ def curve_fit(
         result["parameters"] = peak_blocks
         if safe_target_graph:
             sheets_before = _book_sheet_names(safe_book)
-            execute_labtalk("nlend output:=1;")
+            _end_fit_with_report()
             new_sheets = _book_sheet_names(safe_book) - sheets_before
             curve_sheets = [s for s in new_sheets if "Curve" in s]
             if not curve_sheets:
@@ -464,8 +477,7 @@ def curve_fit(
 
     if safe_target_graph:
         sheets_before = _book_sheet_names(safe_book)
-        # output:=1 writes the fit report + fitted curve sheets
-        execute_labtalk("nlend output:=1;")
+        _end_fit_with_report()
         new_sheets = _book_sheet_names(safe_book) - sheets_before
         curve_sheets = [s for s in new_sheets if "Curve" in s]
         if not curve_sheets:
