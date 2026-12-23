@@ -211,7 +211,7 @@ def set_worksheet_data(
     n_rows = max(len(c) for c in cols)
     return f"Set {len(cols)} columns x {n_rows} rows in {target}"
 
-GET_WORKSHEET_DEFAULT_MAX_ROWS = 200
+GET_WORKSHEET_DEFAULT_MAX_ROWS = 0  # 0 = the whole sheet; paging is opt-in
 
 
 def _column_labels(o, target: str, ncols: int) -> tuple:
@@ -343,19 +343,20 @@ def get_worksheet_data(
     start_row: int = 0,
     max_rows: int = GET_WORKSHEET_DEFAULT_MAX_ROWS,
 ) -> str:
-    """Read data from an Origin worksheet, one page of rows at a time.
+    """Read data from an Origin worksheet: all rows, or one page of them.
 
-    Large sheets would flood the conversation, so by default only the first
-    200 rows are returned. Check ``truncated`` / ``next_start_row`` in the
-    result and call again with ``start_row=next_start_row`` to page through,
-    or use ``export_worksheet`` to write the whole sheet to a CSV file.
+    By default every row is returned, which can flood the conversation on a
+    large sheet. When the size is unknown or large, pass ``max_rows`` (e.g.
+    200): ``total_rows`` gives the full size, and while ``truncated`` is true,
+    calling again with ``start_row=next_start_row`` reads the next page. Or use
+    ``export_worksheet`` to write the whole sheet to a CSV file.
 
     Args:
         book_name: Workbook name
         sheet_name: Sheet name (spaces and similar characters are allowed)
         start_row: 0-based index of the first row to return (default 0)
-        max_rows: Maximum rows to return (default 200). 0 returns ALL rows —
-            only do that for sheets you know are small.
+        max_rows: Maximum rows to return. 0 (default) returns ALL rows from
+            start_row on.
 
     Returns:
         JSON object: {"columns": [[...], ...] (one list per column, the

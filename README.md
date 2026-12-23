@@ -16,22 +16,22 @@ An MCP (Model Context Protocol) server that enables AI assistants like Claude to
 
 ## About this fork
 
-This is [`shu-xiao/Origin-Pro-MCP`](https://github.com/shu-xiao/Origin-Pro-MCP), branch `origin2018-merged`, a fork of [`youngminsw/Origin-Pro-MCP`](https://github.com/youngminsw/Origin-Pro-MCP) 0.3.1. It is verified on **Origin 2018 (9.5) on Windows 10**; upstream is verified on Origin Pro 2020. What the fork adds or changes:
+This is [`shu-xiao/Origin-Pro-MCP`](https://github.com/shu-xiao/Origin-Pro-MCP), a fork of [`youngminsw/Origin-Pro-MCP`](https://github.com/youngminsw/Origin-Pro-MCP) 0.3.1. It is verified on **Origin 2018 (9.5) on Windows 10**; upstream is verified on Origin Pro 2020. What the fork adds or changes:
 
 - **Origin 2018 compatibility.** Graph lookups fall back to `GraphPages` when Origin 2018 rejects `[Graph]Layer1`, and the Origin executable name is read from the COM registration (Origin 2018 registers itself as `ORIGIN~1.EXE`), so this server can find and clean up the Origin processes it started.
 - **Daemon start-up under Claude Desktop.** MCP clients run their servers inside a Windows Job Object that is killed when the client closes. The shim therefore starts the daemon outside it through WMI, so closing the client no longer kills the daemon mid-session and leaves window-less "controlled by another program" Origins behind. The lockfile lives in `%USERPROFILE%\.origin-pro-mcp\`, because the Store (MSIX) build of Claude Desktop redirects `%LOCALAPPDATA%` writes into its own package folder, where a daemon started outside the package cannot see them.
 - **Session end.** An Origin this server started that is still empty when its session ends is closed; one with content is kept open (see `ORIGIN_PRO_MCP_REAP_CLOSE`).
-- **Tools.** New `close_origin`; `get_worksheet_data` reads in pages; `list_worksheets` takes `details=True`; reading, exporting and analysis tools accept sheet names with spaces.
+- **Tools.** New `close_origin`; `get_worksheet_data` can read in pages (`max_rows`); `list_worksheets` takes `details=True`; reading, exporting and analysis tools accept sheet names with spaces.
 - **Saving.** `save_project` without a path saves over the project's own file; the first save of a session that overwrites a file keeps the previous version as `<file>.bak`, and later saves in the same session keep that backup.
 - **Optional write sandbox** with `ORIGIN_PRO_MCP_ALLOWED_ROOTS` (see the table below). Without it, writes are unrestricted, as upstream.
 - **Tests run on Windows too.** The unit suite passes on Windows as well as Linux.
 
-To run this fork instead of the PyPI release, install from the branch, for example:
+To run this fork instead of the PyPI release, install from GitHub, for example:
 
 ```json
 { "mcpServers": { "origin-pro": {
   "command": "uvx",
-  "args": ["--quiet", "--from", "git+https://github.com/shu-xiao/Origin-Pro-MCP@origin2018-merged", "origin-pro-mcp"]
+  "args": ["--quiet", "--from", "git+https://github.com/shu-xiao/Origin-Pro-MCP@main", "origin-pro-mcp"]
 } } }
 ```
 
@@ -71,7 +71,7 @@ Every value is text in quotes, and backslashes are doubled. A variable set in th
 
 ## Quick Start
 
-> **Installing this fork?** The commands below (`uvx origin-pro-mcp`, `pip install origin-pro-mcp`, and the clone in Option C) install the **upstream** release from PyPI or GitHub, which does not include the changes listed in [About this fork](#about-this-fork). Use the `git+https://github.com/shu-xiao/Origin-Pro-MCP@origin2018-merged` form shown there instead; everything else in this section applies unchanged.
+> **Installing this fork?** The commands below (`uvx origin-pro-mcp`, `pip install origin-pro-mcp`, and the clone in Option C) install the **upstream** release from PyPI or GitHub, which does not include the changes listed in [About this fork](#about-this-fork). Use the `git+https://github.com/shu-xiao/Origin-Pro-MCP@main` form shown there instead; everything else in this section applies unchanged.
 
 ### Agentic Setup (read this if you are an AI agent configuring this server)
 
@@ -485,7 +485,7 @@ used to be many single-purpose ones.
 |------|-------------|
 | `create_worksheet` | Create new workbook |
 | `set_worksheet_data` | Write column data (JSON arrays) |
-| `get_worksheet_data` | Read worksheet data as JSON, paged (`start_row`/`max_rows`, default 200 rows; empty cells → null) |
+| `get_worksheet_data` | Read worksheet data as JSON, the whole sheet by default or in pages with `start_row`/`max_rows` (empty cells → null) |
 | `import_data` | Import a CSV/text or Excel file (`format="auto"/"csv"/"excel"`); CSV/text import suppresses Origin's auto-generated sparkline mini-graph windows by default (`sparklines=False`). `file_path` may also be a directory or glob to batch-import every matching file, each into its own book |
 | `export_worksheet` | Export a worksheet to CSV/text |
 | `list_worksheets` | List open workbooks, graphs, and matrices; `details=True` adds per-sheet sizes and per-graph plot counts |

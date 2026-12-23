@@ -172,6 +172,33 @@ def test_save_project_explicit_path_outside_root_refused(fake_origin, roots):
     assert fake_origin.saved_paths == []
 
 
+def test_extension_added_to_an_allowed_folder_is_checked(fake_origin, roots):
+    """Naming the allowed folder itself would write "<folder>.<ext>" beside it."""
+    from origin_pro_mcp.tools.graph import export_graph
+    from origin_pro_mcp.tools.project import save_graph_template, save_project
+
+    allowed, _ = roots
+    before = sorted(allowed.parent.iterdir())
+    with pytest.raises(ValueError, match="outside the folders"):
+        save_project(str(allowed))
+    for old_format in (False, True):
+        with pytest.raises(ValueError, match="outside the folders"):
+            save_graph_template("Graph1", str(allowed), old_format=old_format)
+    with pytest.raises(ValueError, match="outside the folders"):
+        export_graph("Graph1", str(allowed))
+    assert fake_origin.saved_paths == []
+    assert not any("save -t" in c or "expGraph" in c for c in fake_origin.executed)
+    assert sorted(allowed.parent.iterdir()) == before
+
+
+def test_save_project_without_extension_inside_root_works(fake_origin, roots):
+    from origin_pro_mcp.tools.project import save_project
+
+    allowed, _ = roots
+    save_project(str(allowed / "p"))
+    assert fake_origin.saved_paths == [str(allowed / "p.opju")]
+
+
 def test_save_project_in_place_outside_root_refused(fake_origin, roots):
     from origin_pro_mcp import origin_connection
     from origin_pro_mcp.tools.project import save_project
