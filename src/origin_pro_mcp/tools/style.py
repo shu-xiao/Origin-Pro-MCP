@@ -812,12 +812,22 @@ def set_graph_font(
         _verify_text_fsize("legend", legend_size, "legend", safe_graph_name)
 
     if safe_target == "title":
+        # A new size keeps the top-left corner: keep the center and the bottom
+        # edge instead, or a larger title grows over the frame.
+        execute_labtalk(
+            "__mcp_tc = title.left + title.width / 2; "
+            "__mcp_tb = title.top + title.height;")
         if not execute_labtalk(f"title.font$ = {safe_font_name}; title.fsize = {safe_font_size};"):
             msg = f"Could not set the title font on {safe_graph_name}."
             raise ValueError(msg)
         if bold:
             _bold_text_object("title")
         _verify_text_fsize("title", safe_font_size, "graph title", safe_graph_name)
+        place = ("title.left = __mcp_tc - title.width / 2; "
+                 "title.top = __mcp_tb - title.height; "
+                 "if(title.top < 0) title.top = 0;")
+        execute_labtalk(place)
+        execute_labtalk(place)  # Origin can clamp the first move
 
     return f"Set font {font_name} {safe_font_size}pt on {safe_target} for {safe_graph_name}"
 
