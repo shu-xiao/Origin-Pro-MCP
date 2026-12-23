@@ -128,3 +128,87 @@ def test_in_place_save_without_file_location_does_not_call_save(fake_origin):
     with pytest.raises(ValueError, match="no file location"):
         save_project()
     assert fake_origin.saved_paths == []
+
+
+# --- the remembered path goes stale when another project is opened ------------ #
+
+
+def _open_by_hand(fake, folder, name):
+    """Another project opened in Origin itself: the server is not told."""
+    registers = {"%X": str(folder), "%G": name}
+    fake.LTStr = lambda var: registers.get(var, "")
+
+
+def test_in_place_save_follows_the_project_that_is_open(fake_origin, tmp_path):
+    from origin_pro_mcp.tools.project import load_project, save_project
+    a, b = tmp_path / "a.opju", tmp_path / "b.opju"
+    a.write_bytes(b"A" * 4000)
+    b.write_bytes(b"B" * 4000)
+    load_project(str(a))
+    _open_by_hand(fake_origin, tmp_path, "b")
+    save_project()
+    assert fake_origin.saved_paths == [str(b)]      # never over a.opju
+
+
+def test_in_place_save_refuses_when_the_open_project_was_never_saved(fake_origin, tmp_path):
+    from origin_pro_mcp.tools.project import load_project, save_project
+    a = tmp_path / "a.opju"
+    a.write_bytes(b"A" * 4000)
+    load_project(str(a))
+    _open_by_hand(fake_origin, tmp_path, "UNTITLED")
+    with pytest.raises(ValueError, match="no file location"):
+        save_project()
+    assert fake_origin.saved_paths == []
+
+
+def test_in_place_save_does_not_guess_between_opj_and_opju(fake_origin, tmp_path):
+    from origin_pro_mcp.tools.project import load_project, save_project
+    opj, opju = tmp_path / "s.opj", tmp_path / "s.opju"
+    opj.write_bytes(b"1" * 4000)
+    opju.write_bytes(b"2" * 4000)
+    _open_by_hand(fake_origin, tmp_path, "s")
+    with pytest.raises(ValueError, match="cannot be determined"):
+        save_project()
+    load_project(str(opj))                           # now the extension is known
+    save_project()
+    assert fake_origin.saved_paths == [str(opj)]
+
+
+def test_autosave_follows_the_project_that_is_open(fake_origin, tmp_path):
+    from origin_pro_mcp.autosave import save_in_place
+    from origin_pro_mcp.tools.project import load_project
+    a, b = tmp_path / "a.opju", tmp_path / "b.opju"
+    a.write_bytes(b"A" * 4000)
+    b.write_bytes(b"B" * 4000)
+    load_project(str(a))
+    _open_by_hand(fake_origin, tmp_path, "b")
+    save_in_place(fake_origin, str(a))
+    assert fake_origin.saved_paths == [str(b)]
+    _open_by_hand(fake_origin, tmp_path, "UNTITLED")
+    save_in_place(fake_origin, str(a))
+    assert fake_origin.saved_paths == [str(b)]      # no file of its own: not saved
+
+
+def test_same_file_name_in_another_folder_is_another_project(fake_origin, tmp_path):
+    from origin_pro_mcp.tools.project import load_project, save_project
+    for sub in ("one", "two"):
+        (tmp_path / sub).mkdir()
+        (tmp_path / sub / "s.opju").write_bytes(b"x" * 4000)
+    _open_by_hand(fake_origin, tmp_path / "one", "s")
+    load_project(str(tmp_path / "one" / "s.opju"))
+    _open_by_hand(fake_origin, tmp_path / "two", "s")
+    save_project()
+    assert fake_origin.saved_paths == [str(tmp_path / "two" / "s.opju")]
+
+
+def test_load_that_leaves_an_empty_project_forgets_the_old_path(fake_origin, tmp_path):
+    from origin_pro_mcp.origin_connection import get_remembered_project_path
+    from origin_pro_mcp.tools.project import load_project
+    a, b = tmp_path / "a.opju", tmp_path / "b.opju"
+    a.write_bytes(b"A" * 4000)
+    b.write_bytes(b"B" * 4000)
+    load_project(str(a))
+    _make_empty(fake_origin)
+    with pytest.raises(ValueError, match="empty"):
+        load_project(str(b))
+    assert get_remembered_project_path() is None

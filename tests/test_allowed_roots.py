@@ -288,3 +288,28 @@ def test_load_inside_roots_still_backs_up(roots, fake_origin):
     copy.write_bytes(b"REAL" * 1000)
     load_project(str(copy))
     assert (allowed / "copy.opju.bak").read_bytes() == b"REAL" * 1000
+
+
+def test_expgraph_checks_the_file_it_really_writes(fake_origin, roots):
+    from fakes import FakeGraph
+    from origin_pro_mcp.tools.graph import export_graph
+
+    allowed, _ = roots
+    fake_origin.graphs = [FakeGraph("Graph1")]
+    # No extension: the file would be "<folder>.png", beside the folder.
+    with pytest.raises(ValueError, match="outside the folders"):
+        export_graph("Graph1", str(allowed), width=800)
+    assert not any("expGraph" in c for c in fake_origin.executed)
+
+
+def test_expgraph_replaced_extension_is_checked(fake_origin, tmp_path, monkeypatch):
+    from fakes import FakeGraph
+    from origin_pro_mcp.tools.graph import export_graph
+
+    allowed = tmp_path / "run.d"
+    allowed.mkdir()
+    monkeypatch.setenv(ENV, str(allowed))
+    fake_origin.graphs = [FakeGraph("Graph1")]
+    with pytest.raises(ValueError, match="outside the folders"):
+        export_graph("Graph1", str(allowed), format="png", width=800)
+    assert not any("expGraph" in c for c in fake_origin.executed)

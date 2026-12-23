@@ -12,8 +12,9 @@ On a tool call the forwarder:
 * sends a ``request`` frame with a fresh ``request_id`` over a cached connection
   (one per shim process, identified by a per-process ``session_id``);
 * reads the matching ``response`` (correlated by ``request_id``);
-* on a mid-call connection drop, attempts EXACTLY ONE reconnect, then raises a
-  clear, actionable error — never hangs (socket timeouts bound every wait).
+* reconnects once if the link is found dead BEFORE the request is sent. After
+  that the daemon may be running the call, so it is never sent again: a drop or
+  timeout raises a clear error instead (socket timeouts bound every wait).
 
 A background heartbeat timer pings the daemon every ``heartbeat_interval``
 seconds over the same connection, using the connection's send-lock so it never
@@ -347,6 +348,14 @@ def _reconcile_call_timeout(call_timeout: float) -> float:
 # --------------------------------------------------------------------------- #
 
 
+_CHECK_FIRST = ("Check the project (e.g. list_worksheets) before calling it "
+                "again: repeating an import or a delete would do it twice.")
+
+
+class _NotSent(Exception):
+    """The request did not reach the daemon, so it is safe to send it again."""
+
+
 class ShimClient:
     """One persistent connection to the daemon for a single shim process.
 
@@ -404,8 +413,12 @@ class ShimClient:
             self._start_heartbeat(conn)
             return conn
 
-    def _reset_conn(self):
+    def _reset_conn(self, broken=None):
+        """Close the cached connection (only if it is ``broken``, when given:
+        another thread may already have replaced that one)."""
         with self._conn_lock:
+            if broken is not None and self._conn is not broken:
+                return
             self._stop_heartbeat()
             if self._conn is not None:
                 self._conn.close()
@@ -443,32 +456,63 @@ class ShimClient:
     # -- the forward path ---------------------------------------------------- #
 
     def call(self, name: str, kwargs: dict):
-        """Forward one tool call; reconnect exactly once on a dropped link."""
+        """Forward one tool call; reconnect once if it could not be sent."""
         last_exc = None
+        wait = self._wait_for(name, kwargs)
         for _attempt in range(2):
             conn = self._ensure_conn()
             try:
-                return self._exchange(conn, name, kwargs)
-            except (OSError, FrameError) as exc:
+                return self._exchange(conn, name, kwargs, wait)
+            except _NotSent as exc:
                 last_exc = exc
-                self._reset_conn()
+                self._reset_conn(conn)
+            except TimeoutError as exc:
+                # Keep the connection: closing it would end the session while
+                # the call is still running. A late reply is skipped by its id.
+                raise RuntimeError(
+                    f"No answer to {name!r} within {wait:.0f}s. "
+                    f"It may still be running. {_CHECK_FIRST}") from exc
+            except (OSError, FrameError) as exc:
+                self._reset_conn(conn)
+                raise RuntimeError(
+                    f"Lost the connection to the Origin daemon while {name!r} "
+                    f"was running ({exc}). It may have finished, in full or in "
+                    f"part. {_CHECK_FIRST}") from exc
         raise RuntimeError(
             f"Lost the connection to the Origin daemon while calling {name!r} "
             f"and one reconnect attempt also failed ({last_exc}). The daemon "
             "may have exited — retry the call to respawn it."
         )
 
-    def _exchange(self, conn, name: str, kwargs: dict):
+    def _wait_for(self, name: str, kwargs: dict) -> float:
+        """Seconds to wait for the reply: longer when run_labtalk brings its own
+        ``timeout``, which the daemon uses in place of the usual budget."""
+        own = (kwargs or {}).get("timeout") if name == "run_labtalk" else None
+        if not isinstance(own, (int, float)) or own <= 0:
+            return self._call_timeout
+        grace = _env_float("ORIGIN_PRO_MCP_DISPATCH_KILL_GRACE",
+                           DISPATCH_KILL_GRACE_DEFAULT) or 0.0
+        return max(self._call_timeout, own + max(grace, 0.0) + 15.0)
+
+    def _exchange(self, conn, name: str, kwargs: dict, wait: Optional[float] = None):
         request_id = uuid.uuid4().hex
         with self._call_lock:
-            conn.send_frame({
-                "type": "request",
-                "request_id": request_id,
-                "session_id": self._session_id,
-                "name": name,
-                "kwargs": kwargs or {},
-                "attach": self._attach,
-            })
+            if conn.peer_closed():
+                raise _NotSent("the daemon had closed the connection")
+            if wait is not None:
+                conn.settimeout(wait)
+            try:
+                conn.send_frame({
+                    "type": "request",
+                    "request_id": request_id,
+                    "session_id": self._session_id,
+                    "name": name,
+                    "kwargs": kwargs or {},
+                    "attach": self._attach,
+                })
+            except OSError as exc:
+                # An incomplete frame is never run, so sending again is safe.
+                raise _NotSent(str(exc)) from exc
             while True:
                 frame = conn.recv_frame()
                 if frame is None:

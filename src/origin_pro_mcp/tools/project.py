@@ -15,6 +15,7 @@ from ..origin_connection import (
     get_origin,
     get_remembered_project_path,
     graph_names,
+    open_project_file,
     peek_session_origin,
     release_session_origin,
     remember_project_path,
@@ -44,9 +45,9 @@ def _project_page_count(o) -> int:
 
 
 def _current_project_location(o):
-    """Where an in-place ``Save("")`` would write: the remembered load/save
-    path, else Origin's ``%X`` (project folder). None if unknown."""
-    path = get_remembered_project_path()
+    """Where an in-place ``Save("")`` would write: the open project's file, else
+    Origin's ``%X`` (project folder). None if unknown."""
+    path = _in_place_target(o)
     if path:
         return path
     try:
@@ -117,21 +118,7 @@ def _in_place_target(o):
     Origin 2018 it saves but returns False ("no file location"). Saving to the
     explicit full path is still in place (no rename), so use that — the same
     approach autosave.save_in_place takes."""
-    path = get_remembered_project_path()
-    if path and os.path.isfile(path):
-        return path
-    try:
-        folder = o.LTStr("%X")
-        name = o.LTStr("%G")
-    except Exception:
-        return None
-    if not (folder and name):
-        return None
-    for ext in (".opju", ".opj"):
-        candidate = os.path.join(folder, name + ext)
-        if os.path.isfile(candidate):
-            return candidate
-    return None
+    return open_project_file(o, get_remembered_project_path())
 
 
 def _file_stamp(path: str):
@@ -155,7 +142,8 @@ def _save_in_place(o, action: str):
     failure that the file's modification time confirms."""
     path = _in_place_target(o)
     if path is None:
-        msg = (f"Origin could not {action}: the project has no file location yet. "
+        msg = (f"Origin could not {action}: the project has no file location yet, or it "
+               "cannot be determined. "
                "Pass file_path to save_project to save it somewhere.")
         raise ValueError(msg)
     require_writable_path(path, "the project's current file")
@@ -171,7 +159,7 @@ def _save_in_place(o, action: str):
         if bak:
             msg += f" A backup is kept at {bak}."
         raise ValueError(msg)
-    remember_project_path(path)
+    remember_project_path(path, o)
     return path, bak
 
 @mcp.tool()
@@ -240,7 +228,7 @@ def save_project(file_path: str = "") -> str:
             if bak:
                 msg += f" A pre-save backup was kept at {bak}."
             raise ValueError(msg)
-        remember_project_path(path)
+        remember_project_path(path, o)
         return f"Project saved to: {path}" + (f" (backup: {bak})" if bak else "")
     # No path -> save to the project's current location.
     if _project_page_count(o) == 0:
@@ -467,6 +455,8 @@ def load_project(file_path: str) -> str:
     if is_writable_path(path):
         _backup_existing(path)
     if not o.Load(path):
+        if _project_page_count(o) == 0:  # the failed load dropped the old project
+            remember_project_path(None)
         msg = (
             f"Origin could not open the project file: {path}. If the current "
             "project has unsaved changes, Origin 2018 refuses to replace it: "
@@ -485,13 +475,14 @@ def load_project(file_path: str) -> str:
     except Exception:
         pages = -1  # can't introspect (odd COM build) -> don't false-fail
     if pages == 0:
+        remember_project_path(None)  # whatever was open before is gone
         msg = (
             f"Origin reported success but the loaded project is empty "
             f"(no worksheets/graphs/matrices). This is the flaky empty-load; "
             f"retry load_project('{file_path}')."
         )
         raise ValueError(msg)
-    remember_project_path(path)
+    remember_project_path(path, o)
     message = f"Loaded project: {path}"
     # Warn (never block) if another live Origin still holds this same project —
     # saving from both would clobber. Pure string append from the session ledger.

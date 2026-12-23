@@ -1754,9 +1754,10 @@ class Daemon:
         """COMMIT a two-stage reap of ``session_id`` (idempotent, non-blocking).
 
         Arms the watchdog (stage 2) at ``reap_grace`` from now, then enqueues the
-        graceful save/close (stage 1) onto the session's OWN worker thread. This
-        method never waits on that worker — if it wedges, the watchdog force-kills
-        the recorded PID and frees the slot regardless.
+        graceful detach or save/close (stage 1) onto the session's OWN worker
+        thread. This method never waits on that worker: past the grace the
+        watchdog frees the slot regardless, and with
+        ``ORIGIN_PRO_MCP_REAP_CLOSE=1`` it also force-kills the recorded PID.
 
         Once committed the session is marked ``reaping`` so a reconnect can no
         longer reuse it (``Pool.acquire`` then mints a fresh one). The cancelable
@@ -1780,7 +1781,11 @@ class Daemon:
             self._reaping[session_id] = session
         # An unknown PID stays None here -> the watchdog skips the kill but
         # still frees the slot. NEVER substitute os.getpid().
-        pid = session.pid
+        # Detach mode (the default) promises to leave the window and its unsaved
+        # edits alone, so it never kills either: the worker may just be busy
+        # with a long call, and it runs the queued reap when that ends. A call
+        # that really hangs is still ended by its own dispatch deadline.
+        pid = session.pid if _reap_close_enabled() else None
         if self._watchdog is not None:
             self._watchdog.arm(session_id, pid,
                                self._clock() + self._reap_grace)
@@ -1796,7 +1801,8 @@ class Daemon:
         self._finish_reap(session_id)
 
     def _on_watchdog_reap(self, session_id: str, _pid: int) -> None:
-        """Stage 2 fired (worker wedged): the PID was killed; free the slot."""
+        """Stage 2 fired (worker busy or wedged): free the slot. The PID was
+        killed only with ``ORIGIN_PRO_MCP_REAP_CLOSE=1``."""
         self._finish_reap(session_id)
 
     def _finish_reap(self, session_id: str) -> None:
@@ -2156,6 +2162,8 @@ class Daemon:
                 conn = self._server.accept()
             except OSError:
                 break  # server socket closed during shutdown
+            except Exception:  # noqa: BLE001 - one bad peer must not end the loop
+                continue
             if conn is None:
                 continue  # bad token / failed handshake
             with self._conns_lock:
@@ -2259,7 +2267,8 @@ class Daemon:
             return
         grace = self._dispatch_kill_grace if self._dispatch_kill_grace > 0 else 0.0
         ticket = {"conn": conn, "request_id": request_id, "done": False,
-                  "answered": False, "timeout": timeout, "grace": grace}
+                  "answered": False, "timeout": timeout, "grace": grace,
+                  "session": session}
         with self._dispatch_lock:
             self._dispatch_tickets[session_id] = ticket
 
@@ -2369,7 +2378,9 @@ class Daemon:
             budget = ticket.get("timeout", self._dispatch_timeout)
         # Discard the wedged session so its slot frees and a fresh one is minted.
         if self._pool is not None:
-            existing = self._pool.get(session_id)
+            # The hung session itself: after a reap, a reconnected client may
+            # already hold a new session under the same id.
+            existing = ticket.get("session") or self._pool.get(session_id)
             if existing is not None:
                 existing.reaping = True
                 # The PID is already dead, so the wedged COM call unblocks and

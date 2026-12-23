@@ -350,3 +350,71 @@ def test_concurrent_sends_and_heartbeats_never_interleave(server):
     for i in range(n_requests):
         rid = f"req-{i}"
         assert responses[rid] == rid
+
+
+# --------------------------------------------------------------------------- #
+# One bad peer must not stop the server                                        #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("hello", [
+    '{"type": "hello", "token": "\u00e9"}'.encode(),
+    b'{"type": "hello", "token": "\\ud800"}',
+    b"[" * 200_000,
+    b"\xff\xfe",
+], ids=["non-ascii", "surrogate", "deep-json", "not-utf8"])
+def test_malformed_hello_is_refused_and_the_next_peer_served(server, hello):
+    accepted: list = []
+
+    def accept_two():
+        accepted.append(server.accept())
+        accepted.append(server.accept())
+
+    thread = threading.Thread(target=accept_two, daemon=True)
+    thread.start()
+    with socket.create_connection((server.host, server.port), timeout=5) as bad:
+        bad.sendall(struct.pack(">I", len(hello)) + hello)
+        good = connect(server.host, server.port, TOKEN)
+        thread.join(timeout=5)
+    good.close()
+    assert not thread.is_alive()
+    assert accepted[0] is None
+    assert accepted[1] is not None
+    accepted[1].close()
+
+
+def test_timeout_before_a_frame_keeps_the_stream_usable():
+    a, b = _socketpair_connections()
+    try:
+        a.settimeout(0.05)
+        with pytest.raises(TimeoutError):
+            a.recv_frame()
+        b.send_frame({"type": "late"})
+        assert a.recv_frame() == {"type": "late"}
+    finally:
+        a.close()
+        b.close()
+
+
+def test_timeout_inside_a_frame_is_a_frame_error():
+    a, b = _socketpair_connections()
+    try:
+        a.settimeout(0.05)
+        b._sock.sendall(struct.pack(">I", 100) + b"{")
+        with pytest.raises(FrameError):
+            a.recv_frame()
+    finally:
+        a.close()
+        b.close()
+
+
+def test_peer_closed():
+    a, b = _socketpair_connections()
+    assert a.peer_closed() is False
+    b.send_frame({"type": "x"})
+    assert a.peer_closed() is False
+    assert a.recv_frame() == {"type": "x"}  # nothing was consumed
+    b.close()
+    assert a.peer_closed() is True
+    a.close()
+    assert a.peer_closed() is True

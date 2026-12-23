@@ -187,3 +187,17 @@ def test_safe_labtalk_script_no_longer_hard_blocks() -> None:
     assert safe_labtalk_script('save "C:\\\\data\\\\old.opju";') == (
         'save "C:\\\\data\\\\old.opju";'
     )
+
+
+@pytest.mark.parametrize("path", ['C:\\a"b.png', "C:\\a\nb.png", "C:\\a\rb.png"])
+def test_windows_path_rejects_characters_that_end_a_labtalk_string(path):
+    from origin_pro_mcp.labtalk_safe import windows_path
+
+    with pytest.raises(ValueError, match="double quotes or line breaks"):
+        windows_path(path, "file_path")
+
+
+def test_windows_path_still_accepts_a_quoted_path():
+    from origin_pro_mcp.labtalk_safe import windows_path
+
+    assert windows_path('"C:\\my data\\a.png"', "file_path") == "C:\\my data\\a.png"

@@ -325,3 +325,78 @@ def test_shim_registry_fails_loud_on_renamed_internals(monkeypatch):
     monkeypatch.setattr(app_mod, "mcp", RenamedInternals())
     with pytest.raises(RuntimeError):
         shim_mod._real_registry()
+
+
+# --------------------------------------------------------------------------- #
+# A CALL IS NEVER RUN TWICE                                                    #
+# --------------------------------------------------------------------------- #
+
+
+class _ScriptedConn:
+    """Records what is sent; ``reply`` is an exception or a result."""
+
+    def __init__(self, reply="ok", closed=False, send_error=None):
+        self.reply, self.closed, self.send_error = reply, closed, send_error
+        self.sent, self.timeouts, self.was_closed = [], [], False
+
+    def settimeout(self, value):
+        self.timeouts.append(value)
+
+    def peer_closed(self):
+        return self.closed
+
+    def send_frame(self, frame):
+        if self.send_error:
+            raise self.send_error
+        self.sent.append(frame)
+
+    def recv_frame(self):
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return {"type": "response", "request_id": self.sent[-1]["request_id"],
+                "ok": True, "result": self.reply}
+
+    def close(self):
+        self.was_closed = True
+
+
+def _scripted_client(monkeypatch, *conns):
+    queue = list(conns)
+    monkeypatch.setattr(shim, "ensure_daemon", lambda *a, **k: ("h", 1, "t"))
+    monkeypatch.setattr(shim.transport, "connect", lambda *a, **k: queue.pop(0))
+    return shim.ShimClient(heartbeat_interval=0, call_timeout=1.0)
+
+
+@pytest.mark.parametrize("failure", [
+    TimeoutError("timed out"), ConnectionResetError("reset"), shim.FrameError("cut"),
+])
+def test_call_is_not_sent_again_once_sent(monkeypatch, failure):
+    first, second = _ScriptedConn(failure), _ScriptedConn()
+    client = _scripted_client(monkeypatch, first, second)
+    with pytest.raises(RuntimeError, match="before calling it again"):
+        client.call("import_data", {"file_path": "a.csv"})
+    assert len(first.sent) == 1
+    assert second.sent == []
+    # Closing after a timeout would end the session of a call still running.
+    assert first.was_closed is not isinstance(failure, TimeoutError)
+
+
+@pytest.mark.parametrize("dead", [
+    {"closed": True}, {"send_error": BrokenPipeError("gone")},
+])
+def test_call_that_was_never_sent_reconnects(monkeypatch, dead):
+    second = _ScriptedConn("done")
+    client = _scripted_client(monkeypatch, _ScriptedConn(**dead), second)
+    assert client.call("import_data", {}) == "done"
+    assert len(second.sent) == 1
+
+
+def test_run_labtalk_timeout_extends_the_wait(monkeypatch):
+    monkeypatch.setenv("ORIGIN_PRO_MCP_DISPATCH_TIMEOUT", "10")
+    monkeypatch.setenv("ORIGIN_PRO_MCP_DISPATCH_KILL_GRACE", "20")
+    conn = _ScriptedConn()
+    client = _scripted_client(monkeypatch, conn)
+    client.call("run_labtalk", {"script": "a=1;", "timeout": 600})
+    assert conn.timeouts[-1] == 635
+    client.call("run_labtalk", {"script": "a=1;"})
+    assert conn.timeouts[-1] == 45

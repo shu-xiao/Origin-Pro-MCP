@@ -177,6 +177,10 @@ def windows_path(value: str, field: str) -> str:
     if not path:
         msg = f"{field} cannot be empty."
         raise ValueError(msg)
+    if any(char in path for char in _STRING_BLOCKLIST):
+        # Windows allows none of these in a path, and callers quote it in LabTalk.
+        msg = f"{field} cannot contain double quotes or line breaks."
+        raise ValueError(msg)
     match = _WSL_PATH_RE.fullmatch(path)
     if match:
         drive = match.group(1).upper()

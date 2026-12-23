@@ -718,3 +718,38 @@ def test_two_independent_daemons_do_not_interfere(lifecycle, tmp_path):
     assert _request(b, "rb", "run_labtalk", {"script": "b = 1;"})["ok"] is True
     assert d1.pool.session_ids() == ["a"]
     assert d2.pool.session_ids() == ["b"]
+
+
+# --------------------------------------------------------------------------- #
+# Detach mode never kills a busy Origin                                        #
+# --------------------------------------------------------------------------- #
+
+
+def test_detach_reap_frees_the_slot_but_never_kills(lifecycle, tmp_path, monkeypatch):
+    monkeypatch.delenv("ORIGIN_PRO_MCP_REAP_CLOSE", raising=False)
+    start, client = lifecycle
+    clock = FakeClock()
+    entered, release = threading.Event(), threading.Event()
+
+    class BusyOrigin(FakeOrigin):
+        def Execute(self, script):
+            if "slow" in script:
+                entered.set()
+                release.wait(10)
+            return super().Execute(script)
+
+    factory = FakeFactory(make=BusyOrigin)
+    daemon, killed = start(factory, clock=clock, reap_grace=2.0,
+                           get_pid=FakeFactory.get_pid,
+                           lockfile_path=str(tmp_path / "daemon.json"))
+    conn = client(daemon, "busy")
+    try:
+        conn.send_frame({"type": "request", "request_id": "r0", "session_id": "busy",
+                         "name": "run_labtalk", "kwargs": {"script": "slow = 1;"}})
+        assert entered.wait(5)
+        daemon.reap_session("busy")
+        clock.advance(3.0)
+        assert _wait_until(lambda: daemon.pool.session_ids() == [])
+        assert killed == []
+    finally:
+        release.set()
