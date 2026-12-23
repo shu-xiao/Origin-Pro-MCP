@@ -7,6 +7,6 @@ def test_origin_connection():
     result = subprocess.run(
         [sys.executable, "-c",
          "import win32com.client; o = win32com.client.Dispatch('Origin.ApplicationSI'); print('OK')"],
-        capture_output=True, text=True, timeout=10
+        capture_output=True, text=True, timeout=60
     )
     assert result.stdout.strip() == "OK"

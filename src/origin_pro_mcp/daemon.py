@@ -2411,10 +2411,12 @@ class Daemon:
                      f"{grace:.0f}s and unsaved changes in this session may be lost.")
         else:
             error = (
-                f"Origin has not responded for {soft:.0f}s — it is most likely "
-                "showing a MODAL DIALOG (e.g. 'Get MiKTeX Path', a font or import "
+                f"Origin has not responded for {soft:.0f}s. Either it is still "
+                "working (a large sheet or many curves), or it is showing a MODAL "
+                "DIALOG (e.g. 'Get MiKTeX Path', a font or import "
                 "prompt, or an error box) that blocks all automation. Switch to the "
-                "Origin window and close/confirm any open dialog: the operation "
+                "Origin window and close/confirm any open dialog; with none open, "
+                "wait. The operation "
                 "then finishes on its own and this session keeps working, so "
                 "check the result before you repeat the call. If Origin "
                 f"stays stuck it is force-reset (restarted) in about {grace:.0f}s "

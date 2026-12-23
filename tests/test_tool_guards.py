@@ -630,3 +630,36 @@ def test_refused_reload_does_not_suggest_saving(fake_origin, tmp_path):
             load_project(str(other))
     finally:
         remember_project_path(None)
+
+
+def test_styling_reads_the_source_sheet_once(fake_origin, monkeypatch):
+    """Each lookup of a plot's column reads the whole sheet over COM. Ten curves
+    needed 60 of them and ran past the 90 s limit on a real Origin."""
+    from origin_pro_mcp.tools import style, style_helpers
+
+    _sheet(fake_origin, [3] + [0] * 10, [tuple(range(11)), tuple(range(1, 12))], "B")
+    columns = fake_origin.books[0].sheets[0].columns
+    fake_origin.graphs[0].plot_names = [f"Book1_{c.Name}" for c in columns[1:]]
+    for col in columns:
+        col.LongName = f"Curve {col.Name}"
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    reads = []
+    real = style_helpers._sheet_columns
+    monkeypatch.setattr(style_helpers, "_sheet_columns",
+                        lambda o, target: reads.append(target) or real(o, target))
+
+    assert "10 data plots styled" in style.apply_publication_style("Graph1")
+    assert reads == ["[Book1]Sheet1"]
+    assert len(fake_origin.get_worksheet_calls) == 1
+    assert [c.LongName for c in columns[1:3]] == ["\\b(Curve B)", "\\b(Curve C)"]
+
+
+def test_the_next_call_sees_changed_columns_and_data(fake_origin):
+    from fakes import FakeColumn
+    from origin_pro_mcp.tools.style_helpers import _collect_xy
+
+    _sheet(fake_origin, [3, 0], [(1.0, 4.0)], "B")
+    assert _collect_xy("Graph1") == ([1.0], [4.0])
+    fake_origin.books[0].sheets[0].columns.insert(1, FakeColumn("Z", col_type=3))
+    fake_origin.worksheet_data = [(1.0, 7.0, 9.0)]
+    assert _collect_xy("Graph1") == ([7.0], [9.0])

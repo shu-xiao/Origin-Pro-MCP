@@ -1,4 +1,6 @@
 import math
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from ..labtalk_safe import labtalk_choice, labtalk_label, labtalk_name
 from ..origin_connection import (
@@ -126,6 +128,65 @@ def _com_book_sheet_names(o, book: str) -> list:
     return names
 
 
+# What the current tool call has already read from the source sheets, or None
+# when nothing is kept. See read_sources_once.
+_sources: ContextVar[dict | None] = ContextVar("origin_plot_sources", default=None)
+
+
+@contextmanager
+def read_sources_once():
+    """Within this block, read the columns and data of each source sheet once.
+
+    Finding the column behind a plot reads every column of its sheet over COM,
+    about 2 s a time on a real Origin, and styling needs it several times per
+    curve. Nested blocks share what the outermost one has read, and nothing is
+    kept after it. Use it only where the sheets' columns and data do not change
+    (long names may). Also works as a decorator."""
+    if _sources.get() is not None:
+        yield
+        return
+    token = _sources.set({})
+    try:
+        yield
+    finally:
+        _sources.reset(token)
+
+
+def _read_once(key: tuple, read):
+    """``read()``, or what it returned earlier in this read_sources_once block."""
+    kept = _sources.get()
+    if kept is None:
+        return read()
+    if key not in kept:
+        kept[key] = read()
+    return kept[key]
+
+
+def _sheet_columns(o, target: str):
+    """({short name: (index, column object)}, [X column indexes]) of a sheet, or
+    None when the sheet can't be read. A corrupt column is left out."""
+    ws = o.FindWorksheet(target)
+    if ws is None:
+        return None
+    try:
+        cols = ws.Columns
+        ncols = cols.Count
+    except Exception:
+        return None
+    by_name, x_cols = {}, []
+    for k in range(ncols):
+        try:
+            col = cols.Item(k)
+            name = col.Name
+            ctype = col.Type
+        except Exception:
+            continue  # isolate a corrupt/unreadable column
+        by_name[name] = (k, col)
+        if ctype == _COM_COLTYPE_X:
+            x_cols.append(k)
+    return by_name, x_cols
+
+
 def _find_source_column(o, book: str, short: str):
     """Locate a plot's source column ``<book>_<short>`` WITHOUT the deep
     all-pages + page.Layers COM traversal that can crash Origin on heavy
@@ -137,34 +198,18 @@ def _find_source_column(o, book: str, short: str):
 
     Returns (sheet_name, y_index, x_index, col_object) or None.
     """
-    for sheet in (sheet_names(book) or _com_book_sheet_names(o, book)):
-        ws = o.FindWorksheet(f"[{book}]{sheet}")
-        if ws is None:
+    names = _read_once(
+        ("sheets", book), lambda: sheet_names(book) or _com_book_sheet_names(o, book))
+    for sheet in names:
+        target = f"[{book}]{sheet}"
+        columns = _read_once(("columns", target), lambda: _sheet_columns(o, target))
+        if columns is None or short not in columns[0]:
             continue
-        try:
-            cols = ws.Columns
-            ncols = cols.Count
-        except Exception:
-            continue
-        y_idx = x_idx = None
-        col_obj = None
-        x_cols = []
-        for k in range(ncols):
-            try:
-                col = cols.Item(k)
-                name = col.Name
-                ctype = col.Type
-            except Exception:
-                continue  # isolate a corrupt/unreadable column
-            if name == short:
-                y_idx, col_obj = k, col
-            if ctype == _COM_COLTYPE_X:
-                x_cols.append(k)
-        if col_obj is not None:
-            left = [k for k in x_cols if k < y_idx]
-            if x_cols:
-                x_idx = left[-1] if left else x_cols[0]
-            return sheet, y_idx, x_idx, col_obj
+        by_name, x_cols = columns
+        y_idx, col_obj = by_name[short]
+        left = [k for k in x_cols if k < y_idx]
+        x_idx = (left or x_cols[:1] or [None])[-1]
+        return sheet, y_idx, x_idx, col_obj
     return None
 
 
@@ -219,6 +264,7 @@ def settle_new_plots(graph_name: str, expected_min_plots: int, timeout_s: float 
         time.sleep(0.1)
 
 
+@read_sources_once()
 def get_plot_info(graph_name: str) -> list:
     """[{"name", "is_error"}] for each plot in Layer1, in plot order.
 
@@ -306,6 +352,7 @@ def verify_layer_value(graph_name: str, prop: str, expected: float, label: str) 
         raise ValueError(msg)
 
 
+@read_sources_once()
 def set_legend_entries(graph_name: str, entries: list) -> None:
     """Set legend texts by writing column Long Names of the data plots.
 
@@ -387,6 +434,7 @@ def _cell_number(value):
     return number
 
 
+@read_sources_once()
 def _collect_xy(graph_name: str):
     """(x, y) points of every non-error data plot, for legend placement.
 
@@ -395,7 +443,6 @@ def _collect_xy(graph_name: str):
     """
     o = get_origin()
     xs, ys = [], []
-    sheets = {}  # curves often share a sheet: read each sheet once
     for info in get_plot_info(graph_name):
         if info["is_error"]:
             continue
@@ -410,9 +457,7 @@ def _collect_xy(graph_name: str):
         if y_idx is None:
             continue
         target = f"[{book}]{sheet_name}"
-        if target not in sheets:
-            sheets[target] = o.GetWorksheet(target)
-        data = sheets[target]
+        data = _read_once(("data", target), lambda: o.GetWorksheet(target))
         if not isinstance(data, (list, tuple)):
             continue
         for row in data:
