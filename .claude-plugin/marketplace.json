@@ -1,0 +1,12 @@
+{
+  "name": "shu-xiao-origin",
+  "description": "Origin Pro MCP server, packaged as a Claude plugin.",
+  "owner": { "name": "shu-xiao" },
+  "plugins": [
+    {
+      "name": "origin-pro",
+      "source": "./",
+      "description": "Control OriginLab Origin/OriginPro on this Windows PC."
+    }
+  ]
+}
