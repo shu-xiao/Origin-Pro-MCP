@@ -60,7 +60,12 @@ def _call(s, name):
 def make():
     if d._origin_process_pids():
         pytest.skip("close every Origin first")
-    sessions = []
+    sessions, started = [], set()
+
+    def factory():
+        o = d._real_origin_factory()
+        started.add(d._real_origin_get_pid(o))
+        return o
 
     def _make(idle):
         def fill():
@@ -69,7 +74,7 @@ def make():
             return o.WorksheetPages.Count
 
         s = d.Session(
-            f"live{len(sessions)}", d._real_origin_factory,
+            f"live{len(sessions)}", factory,
             {"fill": fill,
              "clean": lambda: oc.get_origin().Execute("doc -s;"),
              "books": lambda: ",".join(oc.workbook_names())},
@@ -82,11 +87,10 @@ def make():
         assert s.pid
         return s
 
-    before = set()
     yield _make
     for s in sessions:
         s.stop()
-    for pid in d._origin_process_pids() - before:
+    for pid in d._origin_process_pids() & started:
         d.default_terminate_process(pid)
     time.sleep(2)
 
