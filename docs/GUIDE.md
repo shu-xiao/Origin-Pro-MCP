@@ -348,7 +348,11 @@ window. What you may see:
 
 Separately, `load_project` appends a one-line **collision warning** to its result
 when the ledger shows another live Origin still holding the same project file
-(saving from both would clobber it — close the other first). The notice and the
+(saving from both would clobber it — close the other first). It also tests
+whether the file is locked, which covers an Origin window you opened yourself and
+any other program: the warning then names the program and its PID. Close it there
+and load again, or save to a new file. A `save_project` that fails on a locked or
+read-only file says so too. The notice and the
 warning are advisory strings only; they never block a call, and a
 missing/corrupt ledger is treated as empty.
 
@@ -521,7 +525,7 @@ used to be many single-purpose ones.
 |------|-------------|
 | `new_project` | Create new empty Origin project (unsaved changes are discarded) |
 | `save_project` | Save to a given .opju path, or without a path over the project's own file; the first overwrite in a session keeps the previous file as `<file>.bak`; refuses to save an empty project over a real one |
-| `load_project` | Open existing .opj/.opju file (backs it up to `<file>.bak` first, unless the file is outside `ORIGIN_PRO_MCP_ALLOWED_ROOTS`; warns if another Origin holds the same file) |
+| `load_project` | Open existing .opj/.opju file (backs it up to `<file>.bak` first, unless the file is outside `ORIGIN_PRO_MCP_ALLOWED_ROOTS`; warns if another Origin or program holds the same file) |
 | `close_origin` | Close this session's own Origin window (optional save; refuses a user-owned window without `confirm=True`) |
 | `export_all_graphs` | Export every graph in the project to image files |
 | `save_graph_template` | Save a graph as a reusable .otpu/.otp template |

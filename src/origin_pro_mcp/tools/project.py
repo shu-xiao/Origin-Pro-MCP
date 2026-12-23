@@ -134,6 +134,52 @@ def _in_place_target(o):
     return open_project_file(o, get_remembered_project_path())
 
 
+def _file_block(path: str, own_file: bool):
+    """Why ``path`` cannot be written, as ``(kind, holder)``, or None.
+
+    ``kind`` is :func:`~.winproc.write_blocked`'s answer; ``holder`` names the
+    program using the file. ``own_file``: ``path`` is the project open in this
+    session, so this session's own Origin may be what holds it. That is never
+    reported, and neither is a holder that cannot be told apart from it."""
+    from ..winproc import file_holders, write_blocked
+
+    try:
+        kind = write_blocked(path)
+        for _ in range(2):  # a virus scan or cloud sync lets go quickly
+            if kind != "in_use":
+                break
+            time.sleep(0.2)
+            kind = write_blocked(path)
+        if kind != "in_use":
+            return (kind, "") if kind else None
+        own_pid = _session_origin_pid()
+        holders = file_holders(path)
+    except Exception:  # noqa: BLE001 - only explains; must never fail the call
+        return None
+    others = [(pid, name) for pid, name in holders if pid != own_pid]
+    if own_file and (own_pid is None or not others):
+        return None
+    if holders and not others:
+        return None
+    who = ", ".join(f"{name or 'a program'} (PID {pid})" for pid, name in others)
+    return kind, who or "another program (it could not be identified)"
+
+
+def _save_failure_reason(o, path: str) -> str:
+    """The sentence a failed save adds when the file itself is the cause."""
+    own = _in_place_target(o)
+    block = _file_block(path, own_file=bool(own and _same_path(own, path)))
+    if block is None:
+        return ""
+    kind, holder = block
+    if kind == "denied":
+        return (" The file is marked read-only or you have no permission to "
+                "change it. Save to a new file with save_project(file_path=...).")
+    return (f" The file is in use by {holder}. Save to a new file with "
+            "save_project(file_path=...). Closing the other program and saving "
+            "here again would overwrite any changes saved there.")
+
+
 def _save_in_place(o, action: str):
     """Save the open project over its own file. Returns ``(path, note)``, the
     note saying where the backup is or that there is none.
@@ -150,6 +196,7 @@ def _save_in_place(o, action: str):
     bak = _backup_existing(path)
     if not save_project_file(o, path):
         msg = f"Origin could not save the project to {path}."
+        msg += _save_failure_reason(o, path)
         if bak:
             msg += f" A backup is kept at {bak}."
         raise ValueError(msg)
@@ -176,7 +223,8 @@ def save_project(file_path: str = "") -> str:
     ``<file>.bak``; later saves in the same session keep that backup.
     Refuses to save an empty project (no workbooks, graphs, or matrices) over
     a real one, and refuses paths outside ORIGIN_PRO_MCP_ALLOWED_ROOTS when
-    that variable is set.
+    that variable is set. If the file is locked, the error names the program
+    using it.
 
     Args:
         file_path: Output path for the .opj/.opju file (Windows or WSL style).
@@ -222,6 +270,7 @@ def save_project(file_path: str = "") -> str:
             raise ValueError(msg)
         if not save_project_file(o, path):
             msg = f"Origin could not save the project to {path}."
+            msg += _save_failure_reason(o, path)
             if bak:
                 msg += f" A pre-save backup was kept at {bak}."
             raise ValueError(msg)
@@ -429,14 +478,15 @@ def load_project(file_path: str) -> str:
     opened without a backup: nothing is written next to it, and this server
     cannot overwrite it either. Origin
     sometimes reports success but loads nothing; the tool then raises and
-    asks for a retry. If another open Origin already holds the same file, a
-    warning is appended, since saving from both would overwrite each other.
+    asks for a retry. If another program has the file locked, or another
+    session's Origin has it open, a warning is appended: Origin may have opened
+    it read-only, and saving from both would overwrite each other.
 
     Args:
         file_path: Path to a .opj or .opju file (Windows or WSL style)
 
     Returns:
-        "Loaded project: <path>", plus any collision warning.
+        "Loaded project: <path>", plus any file-in-use warning.
     """
     o = get_origin()
     path = windows_path(file_path, "file_path")
@@ -454,6 +504,10 @@ def load_project(file_path: str) -> str:
     if is_writable_path(path):
         _backup_existing(path)
     reopening = reloads_open_project(o, get_remembered_project_path(), path)
+    # Before Load: afterwards this session's own Origin may hold the file too.
+    block = _file_block(path, own_file=reopening)
+    holder = block[1] if block and block[0] == "in_use" else ""
+    in_use = f" The file is in use by {holder}." if holder else ""
     if not o.Load(path):
         if _project_page_count(o) == 0:  # the failed load dropped the old project
             remember_project_path(None)
@@ -465,7 +519,7 @@ def load_project(file_path: str) -> str:
                 "run_labtalk('doc -s;', confirm=True) and load again. Do NOT "
                 "call save_project for this: it would write the current state, "
                 "including anything just deleted, into that file. Without "
-                "unsaved changes, the file may be damaged."
+                "unsaved changes, the file may be damaged." + in_use
             )
             raise ValueError(msg)
         msg = (
@@ -473,7 +527,7 @@ def load_project(file_path: str) -> str:
             "project has unsaved changes, Origin 2018 refuses to replace it: "
             "call save_project to keep them, or run_labtalk('doc -s;', "
             "confirm=True) to drop them for good, then load again. Otherwise "
-            "the file may be damaged or from a newer Origin."
+            "the file may be damaged or from a newer Origin." + in_use
         )
         raise ValueError(msg)
     # Verify the load actually took: Origin sometimes returns success while the
@@ -490,14 +544,21 @@ def load_project(file_path: str) -> str:
         msg = (
             f"Origin reported success but the loaded project is empty "
             f"(no worksheets/graphs/matrices). This is the flaky empty-load; "
-            f"retry load_project('{file_path}')."
+            f"retry load_project('{file_path}')." + in_use
         )
         raise ValueError(msg)
     remember_project_path(path, o)
     message = f"Loaded project: {path}"
-    # Warn (never block) if another live Origin still holds this same project —
-    # saving from both would clobber. Pure string append from the session ledger.
-    warning = check_project_collision(path)
+    # Warn (never block) if the file is locked, or if the session ledger says
+    # another live Origin still holds it — saving from both would clobber.
+    if holder:
+        warning = (
+            f"WARNING: this file is in use by {holder}, so Origin may have opened "
+            "it read-only and saving over it may fail. Close it there and call "
+            "load_project again before editing, or save to a new file with "
+            "save_project(file_path=...).")
+    else:
+        warning = check_project_collision(path)
     if warning:
         message += "\n" + warning
     return message
