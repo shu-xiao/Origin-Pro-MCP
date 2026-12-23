@@ -207,7 +207,7 @@ def test_line_fit_with_y_errors_is_weighted(fake_origin):
     curve_fit("Book1", "Sheet1", 1, 2, function="line", y_error_col=3)
     assert not any("fitlr" in c for c in fake_origin.executed)
     nlbegin = [c for c in fake_origin.executed if c.startswith("nlbegin")]
-    assert nlbegin and "(1,2,3)" in nlbegin[0].replace(" ", ""), fake_origin.executed
+    assert nlbegin and "(1,2,3)" in nlbegin[0] and " weight:=ins " in nlbegin[0]
 
 
 def test_line_fit_without_errors_keeps_the_fast_path(fake_origin):

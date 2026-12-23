@@ -585,3 +585,15 @@ def test_export_worksheet_writes_text_files_only(fake_origin, tmp_path):
     with pytest.raises(ValueError, match="must end in .csv"):
         export_worksheet("Book1", "Sheet1", str(tmp_path / "run.bat"))
     assert list(tmp_path.iterdir()) == []
+
+
+def test_graph_title_is_text_above_the_plot(fake_origin):
+    """`label -n title -s "TITLE"` showed `-s "TITLE"`, and title.x/title.y are
+    axis values, so the title was missing from the exported graph."""
+    from origin_pro_mcp.tools.graph import create_graph
+
+    create_graph("Graph1", "Book1", "Sheet1", 1, 2, title="My title")
+    done = "\n".join(fake_origin.executed)
+    assert 'title.text$ = "My title";' in done
+    assert "title.top = layer.top" in done and "title.left = (layer.left" in done
+    assert "-s " not in done and "title.x" not in done

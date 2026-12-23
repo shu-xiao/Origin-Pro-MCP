@@ -436,3 +436,13 @@ def test_calls_carry_the_clients_write_limit(monkeypatch):
     conn = _ScriptedConn()
     _scripted_client(monkeypatch, conn).call("save_project", {})
     assert conn.sent[0]["allowed_roots"] == "C:\\out"
+
+
+def test_lockfile_setting_is_used_to_find_the_daemon(tmp_path, monkeypatch):
+    seen = []
+    lockfile = str(tmp_path / "other.json")
+    monkeypatch.setenv("ORIGIN_PRO_MCP_LOCKFILE", lockfile)
+    monkeypatch.setattr(shim, "_try_existing",
+                        lambda path, timeout: seen.append(path) or ("h", 1, "t"))
+    assert shim.ensure_daemon() == ("h", 1, "t")
+    assert seen == [lockfile]

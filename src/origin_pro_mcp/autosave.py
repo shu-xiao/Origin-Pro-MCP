@@ -33,8 +33,9 @@ from .labtalk_safe import (
     _LABTALK_CONFIRM_PATTERNS,
     _strip_strings_and_comments,
     is_writable_path,
+    windows_path,
 )
-from .origin_connection import open_project_file, save_project_file
+from .origin_connection import _same_path, open_project_file, save_project_file
 
 # Tools that never mutate recoverable project state — they must NOT set has-work
 # and never trigger a snapshot.
@@ -179,6 +180,17 @@ class HasWorkTracker:
 
     def reset(self) -> None:
         self._has_work = False
+
+
+def reloads_open_project(origin, remembered_path, file_path) -> bool:
+    """True when ``load_project(file_path)`` reopens the project that is open
+    now. Saving first would replace the state the user wants to go back to."""
+    try:
+        path = open_project_file(origin, remembered_path)
+        return path is not None and _same_path(
+            path, windows_path(file_path, "file_path"))
+    except Exception:
+        return False
 
 
 def save_in_place(origin, remembered_path: Optional[str] = None) -> Optional[bool]:

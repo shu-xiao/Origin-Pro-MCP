@@ -290,7 +290,8 @@ def ensure_daemon(lockfile_path: Optional[str] = None, *,
     and become connectable. Raises :class:`RuntimeError` on total failure.
     """
     if lockfile_path is None:
-        lockfile_path = default_lockfile_path()
+        lockfile_path = (os.environ.get("ORIGIN_PRO_MCP_LOCKFILE")
+                         or default_lockfile_path())
 
     # Global kill-switch: ORIGIN_PRO_MCP_NO_SPAWN lets an operator stop the
     # daemon from the process manager and keep it stopped — no tool call will

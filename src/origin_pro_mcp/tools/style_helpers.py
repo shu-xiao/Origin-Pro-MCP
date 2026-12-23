@@ -1,6 +1,6 @@
 import math
 
-from ..labtalk_safe import labtalk_choice, labtalk_name
+from ..labtalk_safe import labtalk_choice, labtalk_label, labtalk_name
 from ..origin_connection import (
     activate_window, execute_labtalk, get_lt_var, get_origin, graph_names,
     sheet_names,
@@ -504,6 +504,28 @@ def _read_page_layout(graph_name: str):
     if vals["page_w"] <= 0 or vals["layer_w"] <= 0:
         return None
     return vals
+
+
+def set_graph_title(title: str) -> None:
+    """Write ``title`` centred just above the active layer.
+
+    ``label -n title -s "..."`` made the option part of the text, and
+    ``title.x``/``title.y`` are axis values, so the title often landed off the
+    page. The text is set like an axis label, and the place in page units."""
+    # The placeholder (re)creates the object, so a second title replaces the first.
+    if not (execute_labtalk("label -n title T;")
+            and execute_labtalk(f"title.text$ = {labtalk_label(title, 'title')};")):
+        msg = "Could not set the graph title."
+        raise ValueError(msg)
+    execute_labtalk("title.attach = 1;")  # 1 = page: stays put when the axes change
+    place = (
+        "title.left = (layer.left + layer.width / 2) / 100 * page.width - title.width / 2; "
+        "title.top = layer.top / 100 * page.height - title.height - page.height / 100;"
+    )
+    # Twice: Origin can clamp the first move (see _place_legend_outside).
+    if not (execute_labtalk(place) and execute_labtalk(place)):
+        msg = "The graph title was set, but could not be placed above the plot."
+        raise ValueError(msg)
 
 
 _OUTSIDE_RIGHT_EDGE_PCT = 66.0  # plot-box right edge after shrinking, % of page

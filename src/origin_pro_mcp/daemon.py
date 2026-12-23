@@ -797,6 +797,9 @@ class Session:
             remembered = get_remembered_project_path()
         except Exception:
             pass
+        if name == "load_project" and _autosave.reloads_open_project(
+                origin, remembered, kwargs.get("file_path")):
+            return None  # going back to the saved file: do not overwrite it
         ok = False
         try:
             ok = _autosave.save_in_place(origin, remembered)

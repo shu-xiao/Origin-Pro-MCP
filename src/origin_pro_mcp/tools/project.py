@@ -419,7 +419,9 @@ def load_project(file_path: str) -> str:
 
     Save the current project first if it matters: Origin 2020 discards its
     unsaved changes, while Origin 2018 refuses to open another file until they
-    are saved or dropped (the error then says how). Before opening,
+    are saved or dropped (the error then says how). Reopening the file that is
+    already open goes back to its last saved state, so it is not autosaved first
+    (any other open project is). Before opening,
     the file is copied to ``<file>.bak`` (once per session per file), so the
     on-disk original stays recoverable whatever later saves do. When
     ORIGIN_PRO_MCP_ALLOWED_ROOTS is set, a file outside those folders is
