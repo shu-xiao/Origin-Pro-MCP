@@ -34,10 +34,11 @@ from . import origin_install
 from .autosave import AutosavePolicy
 from .labtalk_safe import set_client_write_roots
 from .origin_connection import (
+    OriginUnreachableError, _close_instance, _connection_alive,
     clear_session_origin, get_origin, get_remembered_project_path,
     mark_session_attached, park_session_origin,
     set_session_collision_reader, set_session_context_writer, set_session_origin,
-    set_session_release_hook,
+    set_session_release_hook, set_session_running_check,
 )
 from .settings import load_settings
 from .transport import MAX_FRAME, Connection, FrameError, TcpServer
@@ -313,7 +314,7 @@ class Session:
         com_inited = self._com_initialize()
         try:
             try:
-                self.instance = self._factory()
+                self.instance = self._launch()
             except BaseException as exc:  # factory/COM failure: surface to start()
                 self._start_error = exc
                 self._ready.set()
@@ -324,8 +325,8 @@ class Session:
             # and self.pid on the Origin the session now owns.
             set_session_origin(self.instance, self._relaunch, self.session_id)
             set_session_release_hook(self._release_instance)
+            set_session_running_check(self._origin_running)
             mark_session_attached(self.attached)
-            self.pid = self._resolve_pid(self.instance)
             if self._abandoned:
                 # start() gave up while Origin was still launching: nobody will
                 # ever use this one, so do not leave its window behind.
@@ -368,6 +369,10 @@ class Session:
                 self._stop_dialog_watchdog()
                 clear_session_origin()
         finally:
+            # COM requires the last reference to go on the thread that made it,
+            # before that thread's CoUninitialize. The window stays open.
+            self.instance = None
+            gc.collect()
             if com_inited:
                 self._com_uninitialize()
 
@@ -522,6 +527,34 @@ class Session:
         self.pid = None
         self._stop_dialog_watchdog()
 
+    def _origin_running(self) -> Optional[bool]:
+        """Whether this session's Origin process runs; None without a PID."""
+        return None if self.pid is None else self._process_running(self.pid)
+
+    def _launch(self):
+        """Run the factory, record the PID, and check that Origin answers.
+
+        An Origin that does not answer is useless and still empty, so it is
+        ended at once instead of being left behind as one more window. The
+        user's own Origin (attach mode) is never ended."""
+        inst = self._factory()
+        pid = self._resolve_pid(inst)
+        if self.attached or _connection_alive(inst):
+            self.pid = pid
+            return inst
+        if pid is None:
+            _close_instance(inst)
+        else:
+            try:
+                self._terminate_process(pid)
+            except Exception:  # noqa: BLE001, S110 - it may be gone already
+                pass
+        msg = ("A new Origin was started, but Windows could not reach it, so it "
+               "was closed again. Nothing else was changed. Retry once. If it "
+               "fails again, ask the user to save and close any open Origin "
+               "windows, then quit and reopen the AI app.")
+        raise OriginUnreachableError(msg)
+
     def _relaunch(self):
         """Factory for every launch after the first (runs on this worker thread
         from ``get_origin`` when the proxy is dead — e.g. after ``close_origin``
@@ -532,11 +565,10 @@ class Session:
         force-kill, the lockfile's child PIDs and the dialog watchdog would all
         act on a dead instance and a stale PID, and the relaunched Origin would
         be left running when the session ends."""
-        inst = self._factory()
-        self.instance = inst
-        self.pid = self._resolve_pid(inst)
         # The dialog watchdog watches one PID; move it to the new process.
-        self._stop_dialog_watchdog()
+        self._release_instance()
+        inst = self._launch()
+        self.instance = inst
         self._start_dialog_watchdog()
         return inst
 
@@ -2970,7 +3002,9 @@ def _real_origin_factory():
         while time.monotonic() < deadline:
             new = _origin_process_pids() - before
             if new:
-                pid = sorted(new)[0]
+                # Two at once: the user opened one too. Ours is unknown then,
+                # and an unknown PID is never killed.
+                pid = new.pop() if len(new) == 1 else None
                 break
             time.sleep(0.2)
     # Show (or hide, per ORIGIN_PRO_MCP_VISIBLE) the instance's window —
