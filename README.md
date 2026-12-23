@@ -41,6 +41,23 @@ or `pip install` a local checkout into a Windows virtual environment and point `
 
 This MCP server is intentionally **Windows-runtime-only**. The AI agent or MCP client can run from Windows or WSL, but the MCP server process that talks to Origin must be launched with Windows Python and `pywin32`. WSL/Linux can edit the project and run non-COM unit tests, but cannot directly control Origin COM.
 
+## Install as a Claude plugin (follows your account)
+
+This repository is also a Claude plugin marketplace. A plugin added on claude.ai is saved to your account, so it is there on every computer where you sign in.
+
+**Once per account:** open [claude.ai/customize/plugins](https://claude.ai/customize/plugins), choose **Add > Add marketplace**, enter `shu-xiao/Origin-Pro-MCP`, then add **Origin Pro**. Turn on **Sync automatically** for the marketplace to receive new versions.
+
+**Once per Windows PC:**
+
+1. Install and license Origin/OriginPro.
+2. Install [uv](https://docs.astral.sh/uv/getting-started/installation/): `winget install --id=astral-sh.uv -e`. It fetches Python and the packages this server needs.
+3. Install Claude, sign in with the same account, and restart it after installing uv.
+4. If `origin-pro` is also in that PC's `claude_desktop_config.json`, remove it there. Otherwise every tool appears twice.
+
+For the Claude Code command line alone: `/plugin install origin-pro --marketplace shu-xiao/Origin-Pro-MCP`.
+
+The server runs on the PC, so it works in Claude Code and in Cowork sessions that run on, or are linked to, that PC. It is not available in plain claude.ai chat, and it does not start in cloud (Linux) sessions. To change a setting such as `ORIGIN_PRO_MCP_IDLE_RELEASE` for every computer, add it to `env` in [`.mcp.json`](.mcp.json).
+
 ## Quick Start
 
 > **Installing this fork?** The commands below (`uvx origin-pro-mcp`, `pip install origin-pro-mcp`, and the clone in Option C) install the **upstream** release from PyPI or GitHub, which does not include the changes listed in [About this fork](#about-this-fork). Use the `git+https://github.com/shu-xiao/Origin-Pro-MCP@origin2018-merged` form shown there instead; everything else in this section applies unchanged.
@@ -204,6 +221,7 @@ are safe (see each row). Set any to `off` to opt out.
 | `ORIGIN_PRO_MCP_START_TIMEOUT` | `45` | Seconds a new session may take to launch its Origin. |
 | `ORIGIN_PRO_MCP_ORIGIN_IMAGE` | *(from the COM registration)* | Comma-separated Origin executable names used to find this server's Origin processes. The names in the COM registration are always added, so this is only needed for an unusual install. |
 | `ORIGIN_PRO_MCP_WSL_DISTRO` | *(from `WSL_DISTRO_NAME`)* | WSL distribution name used to turn a WSL-only path such as `/home/...` into `\\wsl.localhost\<distro>\...`. Without it, such paths are rejected. |
+| `ORIGIN_PRO_MCP_REQUIRE_WINDOWS` | `off` | Set `1` to exit at start-up off Windows. The Claude plugin sets it, so the tools do not appear in cloud (Linux) sessions. |
 | `ORIGIN_PRO_MCP_USE_DAEMON` | `1` | Set `0` to run the legacy in-process server (no shim/daemon split). |
 
 Per-call override: `run_labtalk(script, confirm=True, timeout=120)` bounds that

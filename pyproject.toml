@@ -40,5 +40,11 @@ packages = ["src/origin_pro_mcp"]
 [tool.hatch.build.targets.sdist]
 include = ["src/origin_pro_mcp", "README.md", "pyproject.toml"]
 
+# The Claude plugin runs `uvx --from <plugin folder>`. By default uv rebuilds a
+# folder only when pyproject.toml changes, so an updated plugin would keep
+# running the old code.
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*" }]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]

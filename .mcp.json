@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "origin-pro": {
+      "command": "uvx",
+      "args": ["--quiet", "--from", "${CLAUDE_PLUGIN_ROOT}", "origin-pro-mcp"],
+      "env": { "ORIGIN_PRO_MCP_REQUIRE_WINDOWS": "1" }
+    }
+  }
+}
