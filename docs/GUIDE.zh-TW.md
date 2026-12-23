@@ -199,6 +199,7 @@ tool_timeout_sec = 300
 | 明明有裝 Origin，卻顯示 "Origin is not installed on this computer" | 用系統管理員身分執行一次 Origin，關掉後再試 |
 | Origin 沒有反應 | 看看 Origin 有沒有跳出對話框，把它關掉 |
 | Origin 關不掉 | 等幾秒，再按一次 X |
+| 出現「This session's Origin is still running, but Windows cannot reach it」 | Origin 視窗還開著，但連線失敗。這時不會再多開 Origin，你的內容還在原本的視窗。先重試一次；還是失敗就存檔並關掉那個視窗，下次會開新的 Origin。仍沒有改善時，完全結束 AI 程式再打開 |
 
 更多錯誤訊息請看英文版的 [Troubleshooting](GUIDE.md#troubleshooting)。
 

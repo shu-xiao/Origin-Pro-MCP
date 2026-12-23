@@ -11,6 +11,15 @@ from .origin_install import require_origin
 _state = threading.local()
 _MAINWND_SHOW = 1
 
+# How long get_origin waits for an unreachable but still running Origin. Origin
+# 2018 takes about 10 s to exit after the user closes its window.
+UNREACHABLE_WAIT = 15.0
+
+
+class OriginUnreachableError(RuntimeError):
+    """This session's Origin is running, but COM calls to it fail."""
+
+
 def _connection_alive(origin) -> bool:
     """Ping the cached COM proxy — stale proxies raise after Origin closes.
 
@@ -68,7 +77,7 @@ def set_session_origin(origin, factory=None, session_id=None) -> None:
 def clear_session_origin() -> None:
     """Drop the current thread's proxy and factory (full session teardown)."""
     for attr in ("origin", "factory", "project_path", "project_id", "session_id",
-                 "attached", "release_hook"):
+                 "attached", "release_hook", "running_check", "unreachable_at"):
         if hasattr(_state, attr):
             delattr(_state, attr)
 
@@ -110,6 +119,52 @@ def set_session_release_hook(fn) -> None:
     worker keeps to its Origin proxy (the daemon's ``Session.instance``).
     :func:`release_session_origin` calls it."""
     _state.release_hook = fn
+
+
+def set_session_running_check(fn) -> None:
+    """Register (per thread) a callable that says whether the process of this
+    session's Origin is running: True, False, or None if that is unknown.
+    :func:`get_origin` relaunches only when it is not True."""
+    _state.running_check = fn
+
+
+def _origin_process_running():
+    check = getattr(_state, "running_check", None)
+    if check is None:
+        return None
+    try:
+        return check()
+    except Exception:  # noqa: BLE001 - unknown
+        return None
+
+
+def _recovered(origin) -> bool:
+    """Whether ``origin``, which just failed its ping, can be used again.
+
+    False means its process is gone (or cannot be checked), so the caller may
+    launch a new one. A failed COM call alone does not prove that: launching
+    another Origin on every such error piles up windows. While the process still
+    runs, wait for it to answer or exit, then raise
+    :class:`OriginUnreachableError` and leave the window alone."""
+    # One tool call asks for Origin several times; wait only the first time.
+    last = getattr(_state, "unreachable_at", None)
+    waited = last is not None and time.monotonic() - last < 5.0
+    deadline = time.monotonic() + (0.0 if waited else UNREACHABLE_WAIT)
+    while _origin_process_running():
+        if time.monotonic() >= deadline:
+            _state.unreachable_at = time.monotonic()
+            msg = (
+                "This session's Origin is still running, but Windows cannot reach "
+                "it, so this call failed. No new Origin was opened. Retry once. If "
+                "it fails again, ask the user to save their work in this session's "
+                "Origin window and close it; the next call then starts a new one. "
+                "If that does not help either, ask them to quit and reopen the AI "
+                "app.")
+            raise OriginUnreachableError(msg)
+        time.sleep(0.5)
+        if _connection_alive(origin):
+            return True
+    return False
 
 
 def release_session_origin() -> None:
@@ -294,11 +349,13 @@ def _reopen_remembered_project(origin) -> None:
 
 def get_origin():
     origin = getattr(_state, "origin", None)
-    if origin is not None and not _connection_alive(origin):
-        # Close the stale instance first: if the process is alive-but-wedged,
-        # this stops the relaunch below from orphaning it. (A truly-dead proxy
-        # just no-ops here.)
-        _close_instance(origin)
+    if (origin is not None and not _connection_alive(origin)
+            and not _recovered(origin)):
+        # Only an Origin whose process cannot be checked may still be alive
+        # here. Ask it to exit, so the relaunch below does not orphan it, but
+        # never the user's own window.
+        if not session_origin_is_shared():
+            _close_instance(origin)
         origin = None  # Origin was closed or restarted; reconnect below
         if hasattr(_state, "origin"):
             del _state.origin  # keep the factory so a daemon session can relaunch
