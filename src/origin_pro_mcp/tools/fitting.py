@@ -346,9 +346,11 @@ def curve_fit(
             and y_error_col <= 0):
         # Use fitlr for linear regression (fast, no GUI). It takes no error
         # column, so a weighted fit needs NLFit.
-        if not execute_labtalk(f"fitlr {sheet_ref}!col({safe_y_col});"):
+        # Name both columns: with Y alone Origin picks the X column itself.
+        fit_range = f"{sheet_ref}!({safe_x_col},{safe_y_col})"
+        if not execute_labtalk(f"fitlr iy:={fit_range};"):
             msg = (
-                f"Linear fit failed on {sheet_ref}!col({safe_y_col}). "
+                f"Linear fit failed on {fit_range}. "
                 "Check that the X and Y columns contain numeric data."
             )
             raise ValueError(msg)

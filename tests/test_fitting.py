@@ -219,3 +219,11 @@ def test_fit_without_y_errors_is_unchanged(fake_origin):
     fake_origin.lt_vars["__mcpread"] = 1.0
     curve_fit("Book1", "Sheet1", 1, 2, function="gauss")
     assert not any("weight:=" in c for c in fake_origin.executed)
+
+
+def test_line_fit_names_its_x_column(fake_origin):
+    """With only Y given, Origin chose the X column itself."""
+    from origin_pro_mcp.tools.fitting import curve_fit
+
+    curve_fit("Book1", "Sheet1", 3, 4, function="line")
+    assert "fitlr iy:=[Book1]Sheet1!(3,4);" in fake_origin.executed
