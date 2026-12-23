@@ -30,6 +30,7 @@ import time
 from typing import Callable, Optional
 
 from . import autosave as _autosave
+from . import origin_install
 from .autosave import AutosavePolicy
 from .origin_connection import (
     clear_session_origin, get_origin, get_remembered_project_path,
@@ -2529,35 +2530,16 @@ def _registered_origin_images() -> tuple:
     elsewhere or on any registry error).
     """
     try:
-        import winreg
+        _, commands = origin_install.registered_commands()
     except ImportError:
         return ()
     names: list = []
-    views = (0, getattr(winreg, "KEY_WOW64_32KEY", 0), getattr(winreg, "KEY_WOW64_64KEY", 0))
-    for progid in ("Origin.Application", "Origin.ApplicationSI"):
-        try:
-            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, progid + "\\CLSID") as key:
-                clsid = winreg.QueryValue(key, None)
-        except OSError:
-            continue
-        for view in views:
-            try:
-                with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT,
-                                    f"CLSID\\{clsid}\\LocalServer32", 0,
-                                    winreg.KEY_READ | view) as key:
-                    cmd = (winreg.QueryValue(key, None) or "").strip()
-            except OSError:
-                continue
-            if cmd.startswith('"'):
-                exe = cmd[1:].split('"', 1)[0]
-            else:
-                exe = cmd.split(" -", 1)[0].split(" /", 1)[0].strip()
-            # ntpath, not os.path: the registry always holds a Windows path,
-            # and posixpath.basename would not split on backslashes.
-            base = ntpath.basename(exe)
-            if base and base.lower() not in {n.lower() for n in names}:
-                names.append(base)
-            break
+    for command in commands:
+        # ntpath, not os.path: the registry always holds a Windows path,
+        # and posixpath.basename would not split on backslashes.
+        base = ntpath.basename(origin_install.executable_from_command(command))
+        if base and base.lower() not in {n.lower() for n in names}:
+            names.append(base)
     return tuple(names)
 
 
@@ -2853,14 +2835,17 @@ def _real_origin_factory():
     Uses ``DispatchEx`` (out-of-process) so each session gets its own process —
     model B1. Captures the spawned ``Origin64.exe`` PID by snapshot-diff (under
     ``_LAUNCH_LOCK`` to keep attribution race-free) and stashes it for
-    ``_real_origin_get_pid``. On non-Windows this raises when invoked.
+    ``_real_origin_get_pid``. Raises ``OriginNotInstalledError`` when this
+    computer has no Origin.
     """
+    origin_install.require_origin()
     import win32com.client  # Windows-only; imported lazily on the worker thread
 
     pid: Optional[int] = None
     with _LAUNCH_LOCK:
         before = _origin_process_pids()
-        instance = win32com.client.DispatchEx("Origin.Application")
+        with origin_install.explain_missing_origin():
+            instance = win32com.client.DispatchEx("Origin.Application")
         # DispatchEx returns once the server is connectable, but the process may
         # take a moment to appear in the task list — poll briefly.
         deadline = time.monotonic() + 10.0
@@ -2974,10 +2959,12 @@ def _attach_origin_factory():
     """ATTACH factory: connect to the user's already-open Origin via the shared
     single-instance automation server (``Origin.ApplicationSI``) — verified to
     attach to a running instance and see its project, not spawn a fresh one.
-    On non-Windows this raises when invoked."""
+    Raises ``OriginNotInstalledError`` when this computer has no Origin."""
+    origin_install.require_origin()
     import win32com.client  # Windows-only; imported lazily on the worker thread
 
-    inst = win32com.client.Dispatch("Origin.ApplicationSI")
+    with origin_install.explain_missing_origin():
+        inst = win32com.client.Dispatch("Origin.ApplicationSI")
     try:
         inst.Visible = _origin_visible()
     except Exception:
