@@ -418,6 +418,10 @@ runs the unit suite against a fake Origin, on Windows or Linux/WSL. Tests marked
 Origin) and can touch an Origin window you have open, so run them only on a
 machine where that is fine.
 
+GitHub Actions runs the unit suite on Windows and Linux for every pull request
+and every push to `main`. Its machines have no Origin, so the `requires_origin`
+tests never run there: run those by hand before a release.
+
 ## Available Tools (46 total)
 
 Several tools are **dispatchers**: one tool name with an `op`/`kind`/`method`
