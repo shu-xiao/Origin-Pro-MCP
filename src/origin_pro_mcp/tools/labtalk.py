@@ -3,7 +3,8 @@ import json
 from ..app import mcp
 from ..origin_connection import activate_window, execute_labtalk, get_lt_var, get_lt_str
 from ..labtalk_safe import (
-    labtalk_name, labtalk_variable, classify_labtalk_script, split_labtalk_statements,
+    labtalk_name, labtalk_variable, classify_labtalk_script, non_repeatable_command,
+    split_labtalk_statements,
 )
 
 # Origin's numeric sentinel for a missing/unreadable property (observed on
@@ -64,8 +65,10 @@ def run_labtalk(script: str, confirm: bool = False, capture: list[str] | None = 
     effect. A single-statement script that fails is reported as before, with
     no retry. Caveat: if the whole-script pass DID apply some statements
     before failing, the retry re-runs them — harmless for idempotent
-    assignments (`layer.x.from=1`), but avoid batching non-idempotent
-    statements (appends, increments) in one script.
+    assignments (`layer.x.from=1`). A script holding a command known to add
+    something on every run (`newsheet`, `impasc`, `plotxy`, `win -t`, `+=`,
+    ...) is therefore NOT retried; the message says so. Check what the first
+    pass created before sending the remaining statements again.
 
     GOTCHA — active window: `layer.*`, `col()`, `%C`, and similar unqualified
     references all target the ACTIVE window, not necessarily the graph/sheet
@@ -128,9 +131,17 @@ def run_labtalk(script: str, confirm: bool = False, capture: list[str] | None = 
         )
     success = execute_labtalk(script)
     statement_results: list[dict] | None = None
+    retry_skipped = ""
     if not success:
         statements = split_labtalk_statements(script)
-        if len(statements) >= 2:
+        repeat_risk = non_repeatable_command(script)
+        if len(statements) >= 2 and repeat_risk:
+            retry_skipped = (
+                f"Not retried statement by statement: '{repeat_risk}' may already "
+                "have run, and running it twice would duplicate its effect. Check "
+                "the project (list_worksheets), then send only what is missing."
+            )
+        elif len(statements) >= 2:
             statement_results = [
                 {
                     "index": idx,
@@ -147,6 +158,8 @@ def run_labtalk(script: str, confirm: bool = False, capture: list[str] | None = 
                 f"{r['index']} {r['status']} `{r['statement']}`" for r in statement_results
             )
             msg += f"\nStatement-level retry: {report}"
+        if retry_skipped:
+            msg += f"\n{retry_skipped}"
         return msg
     values: dict = {}
     for raw_name in capture:
@@ -158,6 +171,8 @@ def run_labtalk(script: str, confirm: bool = False, capture: list[str] | None = 
     result = {"status": status, "script": script, "values": values}
     if statement_results:
         result["statement_results"] = statement_results
+    if retry_skipped:
+        result["retry_skipped"] = retry_skipped
     return json.dumps(result)
 
 @mcp.tool()

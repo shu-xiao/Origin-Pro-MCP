@@ -381,8 +381,9 @@ def classify_labtalk_script(script: str) -> tuple[bool, bool, str]:
 def split_labtalk_statements(script: str) -> list[str]:
     """Split a LabTalk script into top-level statements on `;`.
 
-    A `;` inside a string literal, a `//`/`/* */` comment, or a `{...}` block
-    is NOT a split point — brace depth and string/comment state are tracked
+    A `;` inside a string literal, a `//`/`/* */` comment, a `{...}` block or
+    parentheses (the header of `for(i=1;i<=n;i++)`) is NOT a split point —
+    nesting depth and string/comment state are tracked
     via the same scan :func:`_strip_strings_and_comments` uses, so this stays
     in sync with the confirm-gate's tokenization instead of a naive
     ``script.split(';')``.
@@ -397,9 +398,9 @@ def split_labtalk_statements(script: str) -> list[str]:
     start = 0
     depth = 0
     for i, ch in enumerate(cleaned):
-        if ch == "{":
+        if ch in "{(":
             depth += 1
-        elif ch == "}":
+        elif ch in "})":
             if depth > 0:
                 depth -= 1
         elif ch == ";" and depth == 0:
@@ -409,6 +410,30 @@ def split_labtalk_statements(script: str) -> list[str]:
     if tail.strip():
         statements.append(tail)
     return [s for s in statements if s.strip()]
+
+
+# Statements that add something every time they run, so running one twice leaves
+# a duplicate sheet, graph, curve or column, or a value changed twice.
+_NON_REPEATABLE_PATTERN = re.compile(
+    r"\b(?:newbook|newsheet|newpanel|newinset|plot(?:xy|_)\w*|plotmatrix|plotmyaxes"
+    r"|imp(?:asc|csv|excel|msexcel|file|image|json|hdf5?|matlab|netcdf|dt|wav)"
+    r"|worksheet\s+-p\w*|duplicate|wcopy|wks\.addcol|wks\.insert"
+    r"|win\s+-(?:t|d|n)\w*|layer\s+-(?:n|i)\w*)(?![\w.])"
+    r"|\+\+|--|[-+*/^]=",
+    re.IGNORECASE,
+)
+
+
+def non_repeatable_command(script: str) -> str:
+    """Return the first command in ``script`` that must not run twice, or "".
+
+    The header of a `for(...)` loop is ignored: its counter starts over when
+    the loop is run again.
+    """
+    cleaned = _strip_strings_and_comments(script)
+    cleaned = re.sub(r"\bfor\s*\([^)]*\)", "for", cleaned, flags=re.IGNORECASE)
+    match = _NON_REPEATABLE_PATTERN.search(cleaned)
+    return " ".join(match.group(0).split()) if match else ""
 
 
 def safe_labtalk_script(value: str) -> str:

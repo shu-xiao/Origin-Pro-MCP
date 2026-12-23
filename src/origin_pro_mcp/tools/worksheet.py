@@ -425,7 +425,7 @@ def _import_csv_to_worksheet_impl(
         file_path: Path to the file (Windows or WSL style, e.g.
                    C:\\Users\\data.csv or /mnt/c/Users/data.csv)
         book_name: Optional workbook name. Auto-generated if empty.
-        delimiter: Column delimiter (default: comma)
+        delimiter: "," (default), "tab", ";", "|", or " "
         sparklines: Whether to allow Origin's auto-generated sparkline mini-
             graph windows for this import (default False = suppressed).
             ASCII/CSV import can otherwise spawn a dozen-plus throwaway graph
@@ -463,7 +463,7 @@ def _import_csv_to_worksheet_impl(
 
     if delimiter == ",":
         delim_clause = "options.FileStruct.Delimiter:=1"
-    elif delimiter == "\t":
+    elif delimiter in ("\t", "tab"):
         delim_clause = "options.FileStruct.Delimiter:=0"
     else:
         safe_delimiter = labtalk_choice(delimiter, {";", "|", " "}, "delimiter")
@@ -1189,8 +1189,8 @@ def import_data(
             everything else as CSV/text.
         book_name: Optional workbook name for the result. Ignored in batch mode
             (each file is named from its stem).
-        delimiter: Column delimiter for CSV/text (default comma; ignored for
-            Excel).
+        delimiter: Column delimiter for CSV/text: "," (default), "tab", ";",
+            "|", or " " (ignored for Excel).
         sparklines: CSV/text import only. Whether to allow Origin's auto-
             generated sparkline mini-graph windows (default False =
             suppressed — an unsuppressed CSV import can spawn a dozen-plus
