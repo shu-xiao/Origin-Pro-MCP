@@ -44,9 +44,10 @@ PASTEL_RGB = [
 ]
 
 COLOR_MAP = {
+    # https://docs.originlab.com/labtalk/ref/list-of-colors/
     "black": 1, "red": 2, "green": 3, "blue": 4,
-    "cyan": 5, "magenta": 6, "yellow": 7, "orange": 19,
-    "purple": 13, "gray": 8, "grey": 8,
+    "cyan": 5, "magenta": 6, "yellow": 7, "orange": 15,
+    "purple": 10, "gray": 20, "grey": 20,
 }
 
 # LabTalk `set -w` line-width units are tiny (~200 units per point,
