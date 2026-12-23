@@ -1,4 +1,5 @@
 import os
+import sys
 
 from mcp.server.fastmcp import FastMCP
 
@@ -21,8 +22,22 @@ def use_daemon() -> bool:
     return flag.strip().lower() in ("1", "true", "yes", "on")
 
 
+def require_windows() -> None:
+    """Exit off Windows when ``ORIGIN_PRO_MCP_REQUIRE_WINDOWS`` is on.
+
+    The Claude plugin sets it: an account plugin also loads in cloud (Linux)
+    sessions, where these tools could never reach an Origin and would only
+    shadow the ones running on the user's PC.
+    """
+    flag = os.environ.get("ORIGIN_PRO_MCP_REQUIRE_WINDOWS", "")
+    if flag.strip().lower() in ("1", "true", "yes", "on") and sys.platform != "win32":
+        sys.exit("origin-pro-mcp: Origin runs only on Windows, so this server "
+                 f"does not start on {sys.platform}.")
+
+
 def main():
     """Entry point for uvx / console_scripts."""
+    require_windows()
     if use_daemon():
         from .shim import run_stdio
 

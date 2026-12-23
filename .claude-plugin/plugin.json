@@ -1,0 +1,9 @@
+{
+  "name": "origin-pro",
+  "displayName": "Origin Pro",
+  "description": "Control OriginLab Origin/OriginPro on this Windows PC: worksheets, graphs, styling, fitting and export. Needs Windows, a licensed Origin and uv.",
+  "author": { "name": "shu-xiao", "url": "https://github.com/shu-xiao" },
+  "homepage": "https://github.com/shu-xiao/Origin-Pro-MCP",
+  "repository": "https://github.com/shu-xiao/Origin-Pro-MCP",
+  "license": "MIT"
+}
