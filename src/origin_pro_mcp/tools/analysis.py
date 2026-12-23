@@ -244,19 +244,18 @@ _PEAK_INDEX_PREFIX = "Center Peaks Indices"
 
 
 def _delete_columns_by_lname(
-    book: str, sheet: str, *, names: tuple = (), prefixes: tuple = ()
+    book: str, sheet: str, *, names: tuple = (), prefixes: tuple = (),
+    keep: tuple = ()
 ) -> None:
-    """Delete every column whose long name is in `names` or starts with any of
-    `prefixes`, highest index first (so deletions don't shift the ones still to
-    remove). No-op when none match."""
+    """Delete the columns at the RIGHT END of the sheet whose long name is in
+    `names` or starts with any of `prefixes`, last one first. Stops at the first
+    other column, or one in `keep`: deleting a column left of it would shift
+    that column, and every later read by column number would get wrong data."""
     execute_labtalk(f'win -a {book}; page.active$ = "{sheet}";')
-    n = _ncols()
-    targets = []
-    for i in range(1, n + 1):
+    for i in range(_ncols(), 0, -1):
         ln = get_lt_str(f"wks.col{i}.lname$")
-        if ln in names or any(ln.startswith(p) for p in prefixes):
-            targets.append(i)
-    for i in sorted(targets, reverse=True):
+        if i in keep or not (ln in names or any(ln.startswith(p) for p in prefixes)):
+            break
         execute_labtalk(f"delete col({i});")
 
 
@@ -301,14 +300,15 @@ def _find_peaks_impl(
     max_npts = max(1, (n_points - 2) // 2)
     npts_used = min(safe_npts, max_npts)
     execute_labtalk(f"wks.col{sx}.type = 4; wks.col{sy}.type = 1;")
-    # Reuse our own two output columns (item 11 orphan hygiene): delete any
+    # Reuse our own two output columns (item 11 orphan hygiene): delete the
     # "Peak X"/"Peak Y" columns (and stray index columns) a prior find_peaks
-    # run left, then add a fresh pair at the end. Net column count is unchanged
-    # across repeat calls (and a fresh pair means a fewer-peak result leaves no
-    # stale rows behind).
+    # run left at the end of the sheet, then add a fresh pair there. Repeat calls
+    # keep the column count (and a fresh pair means a fewer-peak result leaves no
+    # stale rows behind). Older results with data to their right stay.
     _delete_columns_by_lname(
         safe_book, safe_sheet,
         names=(_PEAK_X_LNAME, _PEAK_Y_LNAME), prefixes=(_PEAK_INDEX_PREFIX,),
+        keep=(sx, sy),
     )
     cx = _ncols() + 1
     cy = cx + 1
