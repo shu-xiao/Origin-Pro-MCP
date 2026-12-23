@@ -57,7 +57,17 @@ def _call(s, name, **kwargs):
 
 
 @pytest.fixture
-def make():
+def closed_by_us(monkeypatch):
+    """HWNDs the server itself asked to close. Checking this, not whether the
+    prompt is still up, keeps a stray key press by whoever is using the PC (the
+    prompt takes the focus) from looking like an auto-dismiss."""
+    hwnds, real = [], d._close_window
+    monkeypatch.setattr(d, "_close_window", lambda h: (hwnds.append(h), real(h)))
+    return hwnds
+
+
+@pytest.fixture
+def make(closed_by_us):
     if d._origin_process_pids():
         pytest.skip("close every Origin first")
     sessions, started = [], set()
@@ -95,7 +105,7 @@ def make():
     time.sleep(2)
 
 
-def test_idle_release_reconnect_then_close_with_save_prompt(make):
+def test_idle_release_reconnect_then_close_with_save_prompt(make, closed_by_us):
     s = make(idle=6)
     pid = s.pid
     assert _call(s, "fill")["ok"]
@@ -111,7 +121,9 @@ def test_idle_release_reconnect_then_close_with_save_prompt(make):
     print("save prompt:", [d._window_text(h) for h in prompt])
     if prompt:
         time.sleep(5)                       # nobody may dismiss it for the user
-        assert d._find_origin_dialogs(pid) == prompt
+        print("prompt still up:", d._find_origin_dialogs(pid) == prompt,
+              "closed by us:", closed_by_us)
+        assert not set(prompt) & set(closed_by_us)
         import win32gui
 
         win32gui.PostMessage(prompt[0], WM_COMMAND, IDNO, 0)
@@ -143,7 +155,7 @@ def test_empty_origin_closes_after_one_x(make):
 
 
 @pytest.mark.parametrize("unsaved", [False, True])
-def test_pressing_x_twice_closes_while_connected(make, unsaved, tmp_path):
+def test_pressing_x_twice_closes_while_connected(make, unsaved, tmp_path, closed_by_us):
     s = make(idle=0)
     pid = s.pid
     assert _call(s, "fill")["ok"]
@@ -164,7 +176,9 @@ def test_pressing_x_twice_closes_while_connected(make, unsaved, tmp_path):
         prompt = d._find_origin_dialogs(pid)
         print("save prompt:", [d._window_text(h) for h in prompt])
         time.sleep(5)                       # nobody may dismiss it for the user
-        assert d._find_origin_dialogs(pid) == prompt
+        print("prompt still up:", d._find_origin_dialogs(pid) == prompt,
+              "closed by us:", closed_by_us)
+        assert not set(prompt) & set(closed_by_us)
         win32gui.PostMessage(prompt[0], WM_COMMAND, IDNO, 0)
     else:
         time.sleep(3)
