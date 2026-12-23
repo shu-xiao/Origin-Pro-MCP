@@ -1,22 +1,228 @@
-# Origin Pro MCP Server
+# Origin Pro MCP
 
-An MCP (Model Context Protocol) server that enables AI assistants like Claude to control **OriginLab Origin Pro** via COM automation. All operations are reflected in Origin's GUI in real-time — you watch as the AI creates worksheets, plots graphs, and styles figures.
+**English** | [繁體中文](README.zh-TW.md)
 
-## What Can It Do?
+Tell your AI assistant what you want, and it does the work in **OriginLab Origin / OriginPro**: it enters data, plots graphs, fits curves, applies publication styling, and exports figures. The Origin window stays open, so you can watch each step and take over at any time.
 
-- **Worksheet Management** — Create workbooks, read/write data, import CSV/Excel, export CSV, column formulas, sort, transpose
-- **Matrices & 3D** — Matrix books, XYZ gridding, 3D surface/scatter, contour, heatmap, image plots
-- **Graph Creation** — Scatter, line, line+symbol, column, bar, area, pie, histogram, contour plots
-- **Graph Layers & Axes** — Log scales, dual Y axis, panels, reference lines, text annotations
-- **Plot Styling** — Colors, symbols, line width, publication-ready formatting in one call
-- **Analysis** — Curve fitting, FFT, smoothing, integration, differentiation, interpolation, peak finding
-- **Statistics** — Descriptive stats, two-sample t-test, frequency counts (via the `stats` and `transform` tools)
-- **Project Management** — New/save/load projects, export all graphs (with pixel-size control)
-- **LabTalk Scripting** — Direct LabTalk execution; the few commands that can touch files, the project, or the system run only with `confirm=True`
+> "Plot this CSV as a scatter graph, fit a Gaussian, and export a PNG to my Documents folder."
 
-## About this fork
+You do not need to know how to program. Setup takes three steps.
 
-This is [`shu-xiao/Origin-Pro-MCP`](https://github.com/shu-xiao/Origin-Pro-MCP), a fork of [`youngminsw/Origin-Pro-MCP`](https://github.com/youngminsw/Origin-Pro-MCP) 0.3.1. It is verified on **Origin 2018 (9.5) on Windows 10**; upstream is verified on Origin Pro 2020. What the fork adds or changes:
+## Thank you to the original author
+
+This project exists because of **[youngminsw](https://github.com/youngminsw)**, who designed and wrote [Origin-Pro-MCP](https://github.com/youngminsw/Origin-Pro-MCP) and shared it under the MIT license. The core of this server is their work. Thank you!
+
+This repository is a fork that adds Origin 2018 support and other changes ([full list](#what-this-fork-changes)). If the project helps you, please give the [original repository](https://github.com/youngminsw/Origin-Pro-MCP) a star. If something in this fork breaks, please do not report it to the original author: the cause may be a change made here.
+
+## Before you start
+
+You need:
+
+- A **Windows** computer. Origin does not run on macOS or Linux, but a Windows virtual machine works.
+- **Origin or OriginPro**, installed and licensed. Tested with Origin 2018 and Origin Pro 2020. Other versions may work; versions older than Origin 8 do not.
+- **An AI app that runs on that same computer**, such as Claude, ChatGPT desktop, Codex, VS Code, Gemini CLI, or another app from [Step 3](#step-3-connect-your-ai-app).
+
+What is MCP? It is a common standard that lets AI apps use other programs. This project is the "adapter" between your AI app and Origin.
+
+## Step 1: Install uv
+
+[uv](https://docs.astral.sh/uv/) is a free tool that downloads and runs this server for you, including Python.
+
+1. Press the Windows key, type `cmd`, and open **Command Prompt**.
+2. Paste this line and press Enter:
+
+   ```bat
+   winget install --id=astral-sh.uv -e
+   ```
+
+3. **Close that window** when it finishes. The new command only works in windows opened afterwards.
+
+No `winget` on your computer? Use the [other install methods](https://docs.astral.sh/uv/getting-started/installation/).
+
+## Step 2: Download the server
+
+Open a **new** Command Prompt, paste this line, and press Enter:
+
+```bat
+uvx --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-cli list
+```
+
+The first run may take a few minutes. It worked if you see `Available tools` followed by a long list. Doing this now also keeps your AI app from timing out on its first start.
+
+## Step 3: Connect your AI app
+
+Find your app and follow only that part.
+
+| Your app | What to do |
+| :--- | :--- |
+| Claude Desktop | [Paste the settings](#paste-the-settings) |
+| Claude Code, Codex CLI, Gemini CLI | [Run one command](#run-one-command) |
+| Claude, on every computer you sign in to | [Install the Claude plugin](#install-the-claude-plugin) |
+| ChatGPT desktop app, Codex in an IDE, VS Code (GitHub Copilot) | [Fill in a form](#fill-in-a-form) |
+| Google Antigravity, Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf), Cline, LM Studio | [Paste the settings](#paste-the-settings) |
+| Another app | [Any other app](#any-other-app) |
+| ChatGPT, Claude, Gemini, or Grok in a web browser or on a phone | [Not directly supported](#websites-and-phone-apps) |
+
+These steps follow each app's documentation as of December 2026. Menus change, so check the linked page if yours looks different.
+
+### Paste the settings
+
+1. Open your app's settings file:
+
+   | App | How to open it |
+   | :--- | :--- |
+   | [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) | **Settings > Developer > Edit Config**, then open `claude_desktop_config.json` |
+   | [Google Antigravity](https://antigravity.google/docs/mcp) | App: **Customizations > Installed > MCP Servers > Copy Config File Path**. IDE: **… > MCP Servers > Manage MCP Servers > View raw config** |
+   | [Grok Build](https://docs.grok.com/build/agents-window/mcp) (formerly Cursor) | `%USERPROFILE%\.cursor\mcp.json` (create it if it is missing) |
+   | [Devin Desktop](https://docs.devin.ai/desktop/devin-local/customizations) (formerly Windsurf) | **Customize > MCPs > This computer**, then open the config file |
+   | [Cline](https://docs.cline.bot/mcp/mcp-overview) | **MCP Servers icon > Configure > Configure MCP Servers** |
+   | [LM Studio](https://lmstudio.ai/docs/app/mcp) | **Program tab > Install > Edit mcp.json**. Choose a model that supports tool use |
+
+2. If the file is empty, paste all of this:
+
+   ```json
+   {
+     "mcpServers": {
+       "origin-pro": {
+         "type": "stdio",
+         "command": "uvx",
+         "args": [
+           "--quiet",
+           "--from",
+           "https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip",
+           "origin-pro-mcp"
+         ]
+       }
+     }
+   }
+   ```
+
+   If the file already has an `"mcpServers"` section, do not replace it. Add only the `"origin-pro": { ... }` part inside it, with a comma between entries.
+
+3. Save the file. **Quit the app completely** (also from the icon near the clock) and open it again.
+
+### Run one command
+
+Open **Command Prompt** (not PowerShell, which can drop the `--` in these commands) and run the line for your app.
+
+[Claude Code](https://code.claude.com/docs/en/mcp-quickstart):
+
+```bat
+claude mcp add --scope user origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+```
+
+[Codex CLI](https://learn.chatgpt.com/docs/extend/mcp):
+
+```bat
+codex mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+```
+
+[Gemini CLI](https://www.geminicli.com/docs/tools/mcp-server):
+
+```bat
+gemini mcp add --scope user origin-pro uvx -- --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+```
+
+Then start a new session. For Codex, also [allow more time](#more-time-for-codex-and-chatgpt-desktop).
+
+### Fill in a form
+
+Open the form:
+
+| App | How to open it |
+| :--- | :--- |
+| [ChatGPT desktop app](https://learn.chatgpt.com/docs/extend/mcp) | **Settings > MCP servers > Add server > STDIO** |
+| [Codex IDE extension](https://learn.chatgpt.com/docs/extend/mcp) | **Gear menu > MCP servers > Add server > STDIO** |
+| [VS Code with GitHub Copilot](https://code.visualstudio.com/docs/agent-customization/mcp-servers) | Press `Ctrl+Shift+P`, run **Chat: Open Customizations**, then **MCP Servers > Add Server (+) > Command (stdio)**. For the scope, choose **Global > Copilot Global** |
+
+Enter `origin-pro` as the name and this as the command:
+
+```text
+uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+```
+
+If the form has separate boxes, the command is `uvx` and each remaining part is one argument. Save, then restart the app or extension.
+
+#### More time for Codex and ChatGPT desktop
+
+ChatGPT desktop, Codex CLI, and the Codex extension share one settings file. By default they wait only 10 seconds for a server to start and 60 seconds for a tool to finish, which can be too short for Origin. Open `%USERPROFILE%\.codex\config.toml`, find `[mcp_servers.origin-pro]`, and add these two lines right below it:
+
+```toml
+startup_timeout_sec = 120
+tool_timeout_sec = 300
+```
+
+### Install the Claude plugin
+
+A plugin is saved to your Claude account, so it follows you to other Windows computers. It works in Claude Code and in Cowork sessions that run on, or are linked to, your PC. For ordinary chats in Claude Desktop, [paste the settings](#paste-the-settings) instead. Use one method per computer; with both, every tool appears twice.
+
+1. Open [claude.ai/customize/plugins](https://claude.ai/customize/plugins) and choose **Add > Add marketplace**.
+2. Enter `shu-xiao/Origin-Pro-MCP`, then add **Origin Pro**.
+3. Turn on **Sync automatically** to receive updates.
+4. Restart Claude. On each new computer you still need Origin and [Step 1](#step-1-install-uv).
+
+### Any other app
+
+Any app that supports **local (stdio) MCP servers** should work. Look for "MCP" in its settings and enter:
+
+- **Command:** `uvx`
+- **Arguments:** `--quiet`, `--from`, `https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip`, `origin-pro-mcp`
+
+### Websites and phone apps
+
+This server runs on your own computer, and AI websites and phone apps cannot start a program there. Use one of the desktop apps above instead.
+
+[Gemini](https://support.google.com/gemini/answer/17209137) and [Grok](https://docs.grok.com/grok/connectors) on the web ask for the internet address of a server, and this project does not provide one. ChatGPT on the web can reach a local server through OpenAI's [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels), but that is an advanced setup we have not tested. Do not expose this server to the internet yourself: whoever reaches it can control Origin and write files on your computer.
+
+## Try it
+
+Ask your AI app:
+
+> Use origin-pro to make a scatter graph from x = 1, 2, 3, 4, 5 and y = 2.1, 4.0, 5.9, 8.1, 10.0. Label the axes Time (s) and Distance (m).
+
+If the app asks for permission to use a tool, allow it. Origin opens by itself and the graph appears. More things to ask:
+
+- "Import `C:\Users\me\data.csv` and plot column B against column A."
+- "Fit a Gaussian to this data and show me the peak position and its error."
+- "Give this graph publication styling, with Temperature (K) and Absorbance (a.u.) as the axis labels."
+- "Export all graphs as PDF to `C:\Users\me\figures`."
+
+**Keep a copy of important projects.** The AI can change and save files. By default, this server also saves an open project over its own file every 5 minutes and before risky steps. To limit where it can write, or to turn autosave off, see [Settings](#settings).
+
+## Common problems
+
+| What you see | What to do |
+| :--- | :--- |
+| `uvx` is not recognized, or the app cannot find `uvx` | Close and reopen the window or app after Step 1. If it still fails, run `where uvx` in Command Prompt and use the full path it prints as the command. In JSON files, write each `\` as `\\` |
+| The app shows no Origin tools | Run [Step 2](#step-2-download-the-server) again and check that it prints the tool list. Then quit the app completely and reopen it |
+| The app reports a settings or JSON error | Usually a missing comma or bracket. Compare your file with the example above |
+| "Origin is not installed on this computer" although it is | Run Origin once as administrator, close it, and try again |
+| Origin stops responding | Look for a dialog box in the Origin window and close it |
+| Origin refuses to close | Wait a few seconds and press X again |
+
+More error messages are explained in [Troubleshooting](#troubleshooting).
+
+## Update or remove
+
+**Update.** The Claude plugin updates itself when Sync automatically is on. For every other method, run this in Command Prompt:
+
+```bat
+uvx --refresh --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-cli list
+```
+
+Then restart your computer, or close every AI app that uses the server and wait 10 minutes, so that the old version stops running.
+
+**Remove.** Delete the `origin-pro` entry from your app's MCP settings, or remove the plugin.
+
+---
+
+# Details
+
+You can stop reading here if everything works. The rest is reference material.
+
+## What this fork changes
+
+This is a fork of [`youngminsw/Origin-Pro-MCP`](https://github.com/youngminsw/Origin-Pro-MCP) 0.3.1. It is verified on **Origin 2018 (9.5) on Windows 10**; upstream is verified on Origin Pro 2020. What the fork adds or changes:
 
 - **Origin 2018 compatibility.** Graph lookups fall back to `GraphPages` when Origin 2018 rejects `[Graph]Layer1`, and the Origin executable name is read from the COM registration (Origin 2018 registers itself as `ORIGIN~1.EXE`), so this server can find and clean up the Origin processes it started.
 - **Daemon start-up under Claude Desktop.** MCP clients run their servers inside a Windows Job Object that is killed when the client closes. The shim therefore starts the daemon outside it through WMI, so closing the client no longer kills the daemon mid-session and leaves window-less "controlled by another program" Origins behind. The lockfile lives in `%USERPROFILE%\.origin-pro-mcp\`, because the Store (MSIX) build of Claude Desktop redirects `%LOCALAPPDATA%` writes into its own package folder, where a daemon started outside the package cannot see them.
@@ -26,39 +232,28 @@ This is [`shu-xiao/Origin-Pro-MCP`](https://github.com/shu-xiao/Origin-Pro-MCP),
 - **Optional write sandbox** with `ORIGIN_PRO_MCP_ALLOWED_ROOTS` (see the table below). Without it, writes are unrestricted, as upstream.
 - **Tests run on Windows too.** The unit suite passes on Windows as well as Linux.
 
-To run this fork instead of the PyPI release, install from GitHub, for example:
+The package still reports version `0.3.1`, the same as upstream, so the version number cannot tell the two apart; check the install source instead. `origin-pro-mcp` on PyPI is the **upstream** release and does not include these changes.
 
-```json
-{ "mcpServers": { "origin-pro": {
-  "command": "uvx",
-  "args": ["--quiet", "--from", "git+https://github.com/shu-xiao/Origin-Pro-MCP@main", "origin-pro-mcp"]
-} } }
-```
+## Other ways to install
 
-or `pip install` a local checkout into a Windows virtual environment and point `command` at that environment's `origin-pro-mcp.exe`.
+**Agent in WSL.** The agent may run in WSL, but the server must run on Windows, because WSL/Linux Python cannot reach Origin. Use the same settings with `uvx.exe` as the command. If WSL cannot find it, give the full path, for example `/mnt/c/Users/YOU/.local/bin/uvx.exe`.
 
-`uvx` caches the branch as it was on the first run, so later commits are not picked up on their own. To update, add `"--refresh"` before `"--from"` for one start, then restart the MCP client. The package still reports version `0.3.1`, the same as upstream, so `pip show origin-pro-mcp` cannot tell the two apart; check the install source instead.
+**pip.** With Windows Python 3.10 or newer, run `pip install https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip` and set `command` to `origin-pro-mcp` with no `args`. If you use a virtual environment, give the full path of its `origin-pro-mcp.exe`.
 
-This MCP server is intentionally **Windows-runtime-only**. The AI agent or MCP client can run from Windows or WSL, but the MCP server process that talks to Origin must be launched with Windows Python and `pywin32`. WSL/Linux can edit the project and run non-COM unit tests, but cannot directly control Origin COM.
+**Local checkout.** Clone the repository to a Windows drive and run `pip install -e .` in it, or put its Windows path after `--from` and add `"--refresh"` before `"--from"` to pick up your edits. Do not run it from a `\\wsl.localhost\...` path: the background daemon cannot start from there, and Origin never opens.
 
-## Install as a Claude plugin (follows your account)
+**Claude plugin from the command line.** `/plugin install origin-pro --marketplace shu-xiao/Origin-Pro-MCP` in Claude Code.
 
-This repository is also a Claude plugin marketplace. A plugin added on claude.ai is saved to your account, so it is there on every computer where you sign in.
+### For AI agents setting this up
 
-**Once per account:** open [claude.ai/customize/plugins](https://claude.ai/customize/plugins), choose **Add > Add marketplace**, enter `shu-xiao/Origin-Pro-MCP`, then add **Origin Pro**. Turn on **Sync automatically** for the marketplace to receive new versions.
+1. The server must run on **Windows** with a licensed Origin. From WSL, launch `uvx.exe`, never WSL Python.
+2. Register a stdio server named `origin-pro` with command `uvx` and arguments `--quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp`. Keep the arguments as separate array entries, and keep the servers already in the user's config.
+3. Run Step 2 first, so that the download does not hit the client's start-up timeout.
+4. The bundled skills need no file copying: call **`list_skills`** and **`get_skill(name)`**. Read `publication-figure` before building or styling a figure for a paper, `colormap-3d-figures` for heatmaps, contours, and 3D plots, and `labtalk-gotchas` before a non-trivial `run_labtalk` script.
 
-**Once per Windows PC:**
+## Settings
 
-1. Install and license Origin/OriginPro.
-2. Install [uv](https://docs.astral.sh/uv/getting-started/installation/): `winget install --id=astral-sh.uv -e`. It fetches Python and the packages this server needs.
-3. Install Claude, sign in with the same account, and restart it after installing uv.
-4. If `origin-pro` is also in that PC's `claude_desktop_config.json`, remove it there. Otherwise every tool appears twice.
-
-For the Claude Code command line alone: `/plugin install origin-pro --marketplace shu-xiao/Origin-Pro-MCP`.
-
-The server runs on the PC, so it works in Claude Code and in Cowork sessions that run on, or are linked to, that PC. It is not available in plain claude.ai chat, and it does not start in cloud (Linux) sessions. To change a setting such as `ORIGIN_PRO_MCP_IDLE_RELEASE` for every computer, add it to `env` in [`.mcp.json`](.mcp.json).
-
-**Settings for one computer**, such as the folders this server may write to, go in `%USERPROFILE%\.origin-pro-mcp\settings.json`. They do not follow the account, so set them on each PC; without `ORIGIN_PRO_MCP_ALLOWED_ROOTS`, writes are unrestricted there.
+Settings are environment variables. For one computer, put them in `%USERPROFILE%\.origin-pro-mcp\settings.json`, which works with every AI app and with the Claude plugin:
 
 ```json
 {
@@ -67,138 +262,20 @@ The server runs on the PC, so it works in Claude Code and in Cowork sessions tha
 }
 ```
 
-Every value is text in quotes, and backslashes are doubled. A variable set in the MCP config wins over this file. If the file cannot be read, the server does not start, so a typing error cannot silently lift the write limits. Changes apply when the daemon next starts.
+This example lets the server's save and export tools write only to one folder, and turns autosave off. Every value is text in quotes, and backslashes are doubled. If the file cannot be read, the server does not start, so a typing error cannot silently lift the write limits. Changes apply when the daemon next starts.
 
-## Quick Start
+You can also set them in the `env` section of one app's MCP settings; a variable set there wins over the file.
 
-> **Installing this fork?** The commands below (`uvx origin-pro-mcp`, `pip install origin-pro-mcp`, and the clone in Option C) install the **upstream** release from PyPI or GitHub, which does not include the changes listed in [About this fork](#about-this-fork). Use the `git+https://github.com/shu-xiao/Origin-Pro-MCP@main` form shown there instead; everything else in this section applies unchanged.
+### Origin window
 
-### Agentic Setup (read this if you are an AI agent configuring this server)
-
-Copy-paste rules to self-configure the `origin-pro` MCP with zero human steps:
-
-1. **Environment requirement.** This server only works on **Windows** with a licensed **Origin/OriginPro** install and **Windows Python with `pywin32`**. COM automation cannot run from WSL or Linux Python. If the agent runs in WSL, it must launch the **Windows** executable (`uvx.exe` / Windows `origin-pro-mcp`), never WSL Python.
-2. **Preferred install path.** Use `uvx` (zero setup) or `pip install origin-pro-mcp`. Both install to a Windows-local location and "just work":
-   ```json
-   { "mcpServers": { "origin-pro": { "command": "uvx", "args": ["--quiet", "origin-pro-mcp"] } } }
-   ```
-   From WSL, call `uvx.exe` instead of `uvx` (see Option A below).
-3. **Critical UNC rule.** If you point at a **local checkout** from WSL, the repo MUST live under a **Windows drive** (e.g. `C:\Users\YOU\Origin-Pro-MCP`). **Never** reference it through a `\\wsl.localhost\...` UNC path: the background daemon (`python -m origin_pro_mcp.daemon`) cannot resolve a `-m` module or a working directory over UNC, so it fails silently (Origin never opens). `uvx`/`pip install` avoid this entirely.
-4. **Skills.** The server bundles three skills, served by **`list_skills`** and **`get_skill(name)`**: `publication-figure` (read it before building or styling a figure for a paper, thesis, or talk), `colormap-3d-figures` (heatmaps, contours, and 3D plots) and `labtalk-gotchas` (read it before writing a non-trivial `run_labtalk` script, or when a styling call reports success but the export shows no change). No file copying is needed — skills ship inside the package.
-
-### 1. Prerequisites
-
-- **Windows** with a licensed Origin/OriginPro installation that exposes the Automation Server
-- **Python 3.10+** (Windows Python, not WSL)
-
-Tested environments: **Origin Pro 2020** (upstream) and **Origin 2018 (9.5) on Windows 10** (this fork). Other Origin/OriginPro versions may work if they expose compatible COM Automation Server and LabTalk behavior, but they are not verified.
-
-### 2. Install & Configure
-
-**Option A: uvx (recommended — zero setup)**
-
-No manual install needed. The MCP client launches the server for you. Just add this to your Claude Code MCP settings when Claude Code is running on Windows:
-
-```json
-{
-  "mcpServers": {
-    "origin-pro": {
-      "command": "uvx",
-      "args": ["--quiet", "origin-pro-mcp"]
-    }
-  }
-}
-```
-
-`uvx` automatically downloads and runs the server in an isolated environment. Nothing else to install. The `--quiet` flag keeps first-run dependency messages out of your MCP client logs.
-
-If Claude Code or another MCP client is running inside WSL, launch the same Windows server by calling Windows `uvx.exe` directly:
-
-```json
-{
-  "mcpServers": {
-    "origin-pro": {
-      "command": "uvx.exe",
-      "args": ["--quiet", "origin-pro-mcp"]
-    }
-  }
-}
-```
-
-For a local checkout before publishing/installing, point Windows `uvx` at the Windows path of the repo:
-
-```json
-{
-  "mcpServers": {
-    "origin-pro": {
-      "command": "uvx.exe",
-      "args": ["--quiet", "--refresh", "--from", "D:\\04.Agent OS\\Origin-Pro-MCP", "origin-pro-mcp"]
-    }
-  }
-}
-```
-
-Keep the command and args as separate JSON array entries. That avoids quoting problems when a Windows path contains spaces. If WSL cannot find `uvx.exe`, set `command` to the full WSL path for the Windows executable, for example `/mnt/c/Users/YOU/.local/bin/uvx.exe`.
-
-> **WSL users — the package must live on a Windows-local path, not a `\\wsl.localhost\...` (UNC) path.** The server runs a background daemon (`python -m origin_pro_mcp.daemon`); Windows cannot resolve a `-m` module or use a working directory over a UNC path, so launching it from a WSL-filesystem checkout fails silently (Origin never opens and a console window flashes). `uvx`/`pip install` already install to a Windows-local location, so they are unaffected. If you point at a local checkout, **clone it under a Windows drive** (e.g. `C:\Users\YOU\Origin-Pro-MCP`) and reference that path — do not point the MCP config at a repo inside the WSL filesystem.
-
-**Option B: pip install from PyPI**
-
-```bash
-pip install origin-pro-mcp
-```
-
-Then configure Claude Code:
-
-```json
-{
-  "mcpServers": {
-    "origin-pro": {
-      "command": "origin-pro-mcp"
-    }
-  }
-}
-```
-
-**Option C: Clone and run directly**
-
-```bash
-git clone https://github.com/youngminsw/Origin-Pro-MCP.git
-cd Origin-Pro-MCP
-pip install -e .
-```
-
-```json
-{
-  "mcpServers": {
-    "origin-pro": {
-      "command": "origin-pro-mcp"
-    }
-  }
-}
-```
-
-> **Note**: If Claude Code runs in WSL, make sure the `uvx` or `python` command points to your **Windows** Python, not WSL Python. Origin COM only works from Windows.
-
-### 3. Origin Startup
-
-You do not need to start Python or Origin manually. The MCP client starts `origin-pro-mcp`, which launches an isolated Origin instance for the session. By default the Origin window is **visible**, so you watch the agent create worksheets and plot graphs in real time.
-
-**Display mode** — set the `ORIGIN_PRO_MCP_VISIBLE` environment variable in your MCP config:
+You do not need to start Origin yourself. The server launches a separate Origin instance for each session. `ORIGIN_PRO_MCP_VISIBLE` controls its window:
 
 | Value | Mode | Use for |
 | :--- | :--- | :--- |
 | `1` (default) | **Visible** — Origin window shown | Watching the agent work interactively |
-| `0` | **Invisible** — Origin runs hidden | Headless/batch runs, many concurrent agents, no window pop-ups |
+| `0` | **Invisible** — Origin runs hidden | Batch runs, many concurrent agents, no window pop-ups |
 
-```json
-{ "mcpServers": { "origin-pro": {
-  "command": "origin-pro-mcp",
-  "env": { "ORIGIN_PRO_MCP_VISIBLE": "0" }
-} } }
-```
-
-#### Reliability & recovery (advanced env vars)
+### Reliability & recovery (advanced env vars)
 
 The background daemon runs one isolated Origin instance per session. These
 environment variables harden it against a wedged Origin COM call (a synchronous
@@ -220,7 +297,7 @@ are safe (see each row). Set any to `off` to opt out.
 | `ORIGIN_PRO_MCP_NO_SPAWN` | `off` | Set `1` to stop the shim from auto-respawning the daemon. Use it to shut the daemon down from the process manager and keep it stopped — tool calls then return a clear "daemon not running" error instead of relaunching it. |
 | `ORIGIN_PRO_MCP_ATTACH` | `off` | Set `1` so this session **attaches to the Origin you already have open** (the shared `ApplicationSI` instance) instead of spawning a fresh isolated one — the agent then works on your currently-open project. Only **one** session can attach (a second falls back to an isolated instance); other agents keep their own isolated Origins. The attached instance is never force-killed by the daemon (it's yours). |
 
-#### Write sandbox, paths, and start-up (env vars)
+### Write sandbox, paths, and start-up (env vars)
 
 | Variable | Default | Effect |
 | :--- | :--- | :--- |
@@ -242,7 +319,7 @@ is needed (and works even when the timeout is `off`).
 **Rollback:** unset any of these (or set the timeout to `off`) to return to the
 prior behavior — no code change or redeploy required.
 
-#### Session lifecycle & restarts
+### Session lifecycle & restarts
 
 Each MCP client process gets its own daemon session (its own isolated Origin).
 Because sessions and the daemon can restart independently, the daemon keeps a
@@ -275,7 +352,7 @@ when the ledger shows another live Origin still holding the same project file
 warning are advisory strings only; they never block a call, and a
 missing/corrupt ledger is treated as empty.
 
-#### Checking on the daemon, and stopping it
+### Checking on the daemon, and stopping it
 
 The daemon writes **no log**: the shim starts it with its output discarded, so
 a daemon that fails at start-up leaves nothing behind except the shim's
@@ -303,27 +380,9 @@ timeout error. These files in `%USERPROFILE%\.origin-pro-mcp\` (or next to
   ones. To keep it from coming back on the next tool call, set
   `ORIGIN_PRO_MCP_NO_SPAWN=1`.
 
-### 4. Use It
-
-Just ask Claude to work with Origin:
-
-```
-"Create a scatter plot from this data: x=[1,2,3,4,5], y=[2.1,4.0,5.9,8.1,10.0]"
-"Apply publication styling to Fig1 with axis labels Temperature (K) and Absorbance (a.u.)"
-"Fit a Gaussian to the data in Book1"
-"Export all graphs to C:\Users\me\figures\"
-```
+### File paths
 
 File paths can be Windows style (`C:\Users\me\fig.png`) or WSL style (`/mnt/c/Users/me/fig.png`) — the server converts WSL paths automatically, so agents running in WSL can pass their native paths.
-
-### Agent Location vs Server Runtime
-
-The agent does not have to run on Windows. These setups are valid:
-
-- Windows agent -> Windows `origin-pro-mcp` server -> Origin Pro
-- WSL agent -> Windows `origin-pro-mcp` server -> Origin Pro
-
-The unsupported setup is WSL/Linux `origin-pro-mcp` server -> Origin Pro, because COM is a Windows API.
 
 ## Version Support
 
@@ -385,7 +444,7 @@ from Origin 2020 unless marked otherwise.
 ## Architecture
 
 ```
-Claude Code / Claude Desktop (Windows or WSL)
+AI app: Claude, ChatGPT desktop, VS Code, ... (Windows or WSL)
     |  stdio (MCP protocol)
     v
 shim: origin-pro-mcp            one per client session; exits with the client
@@ -583,15 +642,15 @@ export_graph(graph_name="Fig1", file_path="C:\\Users\\me\\fig1.png")
 
 Result: A publication-ready figure with bold Arial labels, colorblind-safe colors (blue circles + red triangles), filled symbols, solid lines, inward ticks, closed frame, and positioned legend.
 
-## Claude Code Skill: Publication Figure
+## Bundled Skill: Publication Figure
 
-This server ships a **bundled skill** (`src/origin_pro_mcp/skills/publication-figure.md`) that teaches Claude how to create journal-quality figures step by step. **No manual copying is needed** — the skill is packaged inside the wheel and exposed over MCP, so any connecting agent discovers it automatically:
+This server ships a **bundled skill** (`src/origin_pro_mcp/skills/publication-figure.md`) that teaches the AI how to create journal-quality figures step by step. **No manual copying is needed** — the skill is packaged inside the wheel and exposed over MCP, so any connecting agent discovers it automatically:
 
 1. Call the **`list_skills`** tool — it returns each skill's name, title, and when to use it (e.g. `publication-figure`).
 2. Call **`get_skill("publication-figure")`** to load the full markdown instructions.
 3. Each skill is also available as an MCP **resource** at `skill://<name>` (e.g. `skill://publication-figure`) for clients that browse resources.
 
-When you ask Claude to "make a publication figure", it can autonomously pull this skill and follow its workflow:
+When you ask the AI to "make a publication figure", it can autonomously pull this skill and follow its workflow:
    - Ask about data source, figure type, target journal
    - Use colorblind-safe color palette (steel blue → rose → teal → amber → purple → gray cyan; see the Color Palette table below)
    - Apply proper typography (Arial, bold, correct sizes)
@@ -717,4 +776,4 @@ by `curve_fit(plot_on_graph=...)` uses a muted brick red (170, 68, 80).
 
 ## License
 
-MIT
+[MIT](LICENSE). Copyright (c) 2026 [youngminsw](https://github.com/youngminsw), the author of the original project.
