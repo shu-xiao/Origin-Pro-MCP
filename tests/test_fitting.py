@@ -197,3 +197,21 @@ def test_linear_fit():
     r = get_lt_var("fitlr.r")
     r2 = r * r
     assert r2 > 0.99
+
+
+def test_line_fit_with_y_errors_is_weighted(fake_origin):
+    """fitlr has no error column, so it silently ignored y_error_col."""
+    from origin_pro_mcp.tools.fitting import curve_fit
+
+    fake_origin.lt_vars["__mcpread"] = 1.0
+    curve_fit("Book1", "Sheet1", 1, 2, function="line", y_error_col=3)
+    assert not any("fitlr" in c for c in fake_origin.executed)
+    nlbegin = [c for c in fake_origin.executed if c.startswith("nlbegin")]
+    assert nlbegin and "(1,2,3)" in nlbegin[0].replace(" ", ""), fake_origin.executed
+
+
+def test_line_fit_without_errors_keeps_the_fast_path(fake_origin):
+    from origin_pro_mcp.tools.fitting import curve_fit
+
+    curve_fit("Book1", "Sheet1", 1, 2, function="line")
+    assert any("fitlr" in c for c in fake_origin.executed)
