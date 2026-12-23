@@ -209,6 +209,7 @@ class Session:
     _STOP = object()
     _REAP = object()
     _SNAPSHOT = object()
+    _USER_CLOSE = object()
 
     def __init__(self, session_id: str, origin_factory: OriginFactory,
                  registry: dict, get_pid: Optional[GetPid] = None,
@@ -225,6 +226,7 @@ class Session:
         self._idle_release_after = idle_release_after
         self._reconnector = reconnector
         self._released: Optional[tuple] = None
+        self._exit_wait = 15.0
         self._last_call = time.monotonic()
         self._release_notice: Optional[str] = None
         self._factory = origin_factory
@@ -325,6 +327,9 @@ class Session:
                         continue
                     if item is self._STOP:
                         break
+                    if item is self._USER_CLOSE:
+                        self._release_for_user_close()
+                        continue
                     if item is self._SNAPSHOT:
                         self._snapshot()
                         continue
@@ -361,35 +366,73 @@ class Session:
                    - time.monotonic())
 
     def _release_when_idle(self) -> None:
-        """Let go of this session's Origin so the user can close its window.
+        """Let go of an idle session's Origin so the user can close its window.
 
-        Runs ON the worker thread. The window and its unsaved edits stay as they
-        are. The dialog watchdog stops too: left running, it would dismiss the
-        "Save changes?" prompt the user gets when closing the window. The PID is
-        forgotten as well, so no watchdog can kill a process that later reuses
-        it. Skipped (and retried after another idle period) when another Origin
-        is running, because the way back could then lead to the wrong window."""
-        pid = self.pid
+        Skipped (and retried after another idle period) when another Origin is
+        running, because the way back could then lead to the wrong window."""
+        self._last_call = time.monotonic()  # when to retry if this is skipped
         try:
-            if self._reconnector.others(pid):
-                self._last_call = time.monotonic()
+            if self._reconnector.others(self.pid):
                 return
             # Periodic autosave cannot run while released, so do it now.
             self._snapshot()
-            origin = self.instance
-            token = secrets.token_hex(8)
+        except Exception:  # noqa: BLE001 - unsure: keep the connection
+            return
+        self._release_origin()
+
+    def _release_for_user_close(self) -> None:
+        """The user pressed X and Origin refused because we hold it: let go, so
+        that pressing X again closes it.
+
+        Queued by the dialog watchdog, so a running tool call finishes first.
+        Unlike the idle release this does not autosave (Origin asks the user
+        about unsaved changes) and ignores other open Origins (the user asked;
+        a later reconnect to the wrong one is detected and refused)."""
+        if (self._reconnector is None or self.attached
+                or self.instance is None or self.pid is None):
+            return
+        # The refusal message may still be closing, and Origin rejects COM calls
+        # while a modal dialog is up.
+        for _ in range(10):
+            if self._release_origin():
+                return
+            time.sleep(0.3)
+
+    def _release_origin(self) -> bool:
+        """Drop every reference to this session's Origin. Worker thread only.
+
+        The window and its unsaved edits stay as they are. The dialog watchdog
+        stops too: left running, it would dismiss the "Save changes?" prompt the
+        user gets when closing the window. The PID is forgotten as well, so no
+        watchdog can kill a process that later reuses it. Returns False, with
+        nothing released, if Origin could not be marked for the way back."""
+        pid, origin = self.pid, self.instance
+        token = secrets.token_hex(8)
+        try:
             origin.Execute(f'string {_RELEASE_TOKEN_VAR}="{token}";')
             if origin.LTStr(_RELEASE_TOKEN_VAR) != token:
-                self._last_call = time.monotonic()
-                return  # cannot mark it, so could not recognize it later
-            del origin
+                return False
         except Exception:  # noqa: BLE001 - busy or dead Origin: leave it alone
-            self._last_call = time.monotonic()
-            return
+            return False
+        del origin
         self._released = (pid, token)
         self._release_instance()
         self._reconnector.forget()
         park_session_origin()
+        return True
+
+    def _note_window_closed(self) -> None:
+        """The user closed the released Origin: tell the agent on its next
+        successful call. ``get_origin`` launches a new one when needed."""
+        self._released = None
+        path = get_remembered_project_path()
+        state = (f"The last saved version of {path} is reopened in a new Origin "
+                 "when a tool needs it; edits not saved before closing are gone."
+                 if path else
+                 "Its project had never been saved from this session, so a tool "
+                 "that needs Origin starts with an empty project.")
+        self._release_notice = (
+            f"[origin-mcp] The user closed this session's Origin window. {state}")
 
     def _reconnect_released(self) -> None:
         """Undo :meth:`_release_when_idle` before anything uses Origin.
@@ -403,16 +446,7 @@ class Session:
             return
         pid, token = self._released
         if not self._process_running(pid):
-            self._released = None
-            path = get_remembered_project_path()
-            state = (f"The last saved version of {path} is reopened in a new Origin "
-                     "when a tool needs it; edits not saved before closing are gone."
-                     if path else
-                     "Its project had never been saved from this session, so a tool "
-                     "that needs Origin starts with an empty project.")
-            self._release_notice = (
-                "[origin-mcp] The Origin window was closed while this session was "
-                f"idle. {state}")
+            self._note_window_closed()
             return
         origin = None
         try:
@@ -423,6 +457,10 @@ class Session:
         if not same:
             del origin
             gc.collect()
+            # Origin 2018 takes about 10 s to exit after its window closes.
+            if self._wait_process_gone(pid, self._exit_wait):
+                self._note_window_closed()
+                return
             msg = (
                 f"This session's Origin (PID {pid}) is still open, but the server "
                 "could not reconnect to it, most likely because another Origin "
@@ -501,6 +539,8 @@ class Session:
 
     def record_dialog_event(self, event: dict) -> None:
         """Record a detected modal dialog (called from the watchdog thread)."""
+        if event.get("close_refused"):
+            self._queue.put(self._USER_CLOSE)
         with self._dialog_lock:
             self._dialog_events.append(event)
             # Bound the history so a long session with a chatty dialog source
@@ -2644,6 +2684,28 @@ def _window_title(hwnd) -> str:
         return ""
 
 
+def _window_text(hwnd) -> str:
+    """The text of a dialog's controls (message, buttons), or ''."""
+    try:
+        import win32gui
+
+        texts: list = []
+        win32gui.EnumChildWindows(
+            hwnd, lambda child, _: texts.append(win32gui.GetWindowText(child)) or True,
+            None)
+        return "\n".join(t for t in texts if t)
+    except Exception:
+        return ""
+
+
+def _is_close_refusal(text: str) -> bool:
+    """True for the message Origin shows when the user presses X while a COM
+    client holds it. Seen on Origin 2018 (English UI): "Origin cannot be closed
+    because it is being controlled by another application"."""
+    text = " ".join(text.lower().split())
+    return "cannot be closed" in text and "controlled by another" in text
+
+
 def _dialog_autodismiss_enabled() -> bool:
     """Whether the per-session watchdog auto-closes modal dialogs it finds.
 
@@ -2657,7 +2719,7 @@ def _dialog_autodismiss_enabled() -> bool:
 
 
 def _scan_dialogs_once(pid, seen_hwnds, find_dialogs, get_title, close,
-                       autodismiss) -> tuple:
+                       autodismiss, get_text=None) -> tuple:
     """One out-of-band (COM-free) scan for modal dialogs owned by ``pid``.
 
     Returns ``(events, current_hwnds)``. An event dict
@@ -2666,7 +2728,8 @@ def _scan_dialogs_once(pid, seen_hwnds, find_dialogs, get_title, close,
     autodismiss-off does not spam an event every poll. ``current_hwnds`` is the
     full set found this scan (the caller carries it forward as the next
     ``seen_hwnds``). Pure/injectable: all Win32 access goes through the passed
-    ``find_dialogs`` / ``get_title`` / ``close`` seams.
+    ``find_dialogs`` / ``get_title`` / ``close`` / ``get_text`` seams. The event
+    for Origin's refusal to close also carries ``"close_refused": True``.
     """
     events: list = []
     hwnds = find_dialogs(pid) or []
@@ -2686,15 +2749,23 @@ def _scan_dialogs_once(pid, seen_hwnds, find_dialogs, get_title, close,
             title = get_title(hwnd) or ""
         except Exception:
             title = ""
+        refused = False
+        if get_text is not None:  # read it before the dialog is closed
+            try:
+                refused = _is_close_refusal(get_text(hwnd) or "")
+            except Exception:
+                refused = False
         dismissed = False
-        if autodismiss:
+        # The refusal is a bare OK message; it must go for X to work again.
+        if autodismiss or refused:
             try:
                 close(hwnd)
                 dismissed = True
             except Exception:
                 dismissed = False
         events.append({"time": time.time(), "title": title,
-                       "dismissed": dismissed})
+                       "dismissed": dismissed,
+                       **({"close_refused": True} if refused else {})})
     return events, current
 
 
@@ -2713,7 +2784,8 @@ class DialogWatchdog:
 
     def __init__(self, pid, on_event, interval: float = 2.0,
                  find_dialogs=None, get_title=None, close=None,
-                 autodismiss: Optional[bool] = None):
+                 autodismiss: Optional[bool] = None, get_text=None):
+        self._text = get_text or _window_text
         self._pid = pid
         self._on_event = on_event
         self._interval = interval
@@ -2746,7 +2818,7 @@ class DialogWatchdog:
             with self._poll_lock:
                 events, current = _scan_dialogs_once(
                     self._pid, self._seen, self._find, self._title, self._close,
-                    self._autodismiss,
+                    self._autodismiss, self._text,
                 )
                 self._seen = current
         except Exception:

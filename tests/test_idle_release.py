@@ -118,6 +118,7 @@ def make(world, monkeypatch):
                 adopt=lambda pid: _capture(world, pid),
                 forget=lambda: _capture(world, None)))
         s.attached = attached
+        s._exit_wait = 0.3
         s.start(ready_timeout=5)
         sessions.append(s)
         return s
@@ -242,6 +243,74 @@ def test_autosaves_before_release_and_not_while_released(make, world, tmp_path):
     s.submit_snapshot()
     time.sleep(0.05)
     assert len(world.apps) == 1 and s._released is not None
+
+
+def test_call_during_origin_shutdown_counts_as_closed(make, world):
+    s = make()
+    wait_released(s)
+    world.connect_to = App(9999)        # the exiting Origin no longer answers
+    threading.Timer(0.1, lambda: setattr(world.apps[0], "running", False)).start()
+    r = call(s, "touch")
+    assert r["result"] == "7001" and "closed" in r["notice"]
+
+
+REFUSED = {"title": "OriginPro 2018", "dismissed": True, "close_refused": True}
+
+
+def test_pressing_x_releases_at_once_even_with_idle_release_off(make, world):
+    world.other_open = True
+    s = make(idle=0)
+    s.record_dialog_event(dict(REFUSED))
+    wait_released(s)
+    assert world.held() == 0 and world.watchdogs == []
+    assert call(s, "touch")["result"] == "7000"     # not closed after all
+
+
+def test_pressing_x_retries_while_the_message_still_blocks_com(make, world, monkeypatch):
+    s = make(idle=0)
+    fails = iter([True, True])
+    real = Proxy.Execute
+
+    def busy(self, script):
+        if next(fails, False):
+            raise OSError("call was rejected by callee")
+        return real(self, script)
+
+    monkeypatch.setattr(Proxy, "Execute", busy)
+    s.record_dialog_event(dict(REFUSED))
+    wait_released(s)
+
+
+def test_other_dialogs_do_not_release(make, world):
+    s = make(idle=0)
+    s.record_dialog_event({"title": "Import", "dismissed": True})
+    time.sleep(0.1)
+    assert s._released is None
+
+
+def test_pressing_x_does_not_autosave(make, world, tmp_path):
+    proj = tmp_path / "p.opju"
+    proj.write_bytes(b"x")
+    s = make(idle=0, policy=AutosavePolicy())
+    call(s, "remember", path=str(proj))
+    call(s, "create_worksheet")
+    s.record_dialog_event(dict(REFUSED))
+    wait_released(s)
+    assert world.apps[0].saves == []
+
+
+@pytest.mark.parametrize("text, refused", [
+    ("OK\nOrigin cannot be closed because it is being controlled by another application", True),
+    ("Yes\nNo\nSave changes to UNTITLED?", False),
+    ("", False),
+])
+def test_watchdog_recognizes_the_refusal(text, refused):
+    events = []
+    wd = d.DialogWatchdog(1, events.append, find_dialogs=lambda pid: [11],
+                          get_title=lambda h: "OriginPro 2018", close=lambda h: None,
+                          autodismiss=True, get_text=lambda h: text)
+    wd.poll_once()
+    assert bool(events[0].get("close_refused")) is refused
 
 
 def test_session_end_reconnects_to_close_an_empty_origin(make, world, monkeypatch):
