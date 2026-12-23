@@ -608,7 +608,8 @@ def build_shim_server(client: ShimClient, *, name: str = "origin-pro") -> FastMC
     (``list_skills`` / ``get_skill``) read bundled markdown only — no COM — so
     they are registered LOCALLY on the shim and never routed to the daemon.
     """
-    from .skills import SERVER_INSTRUCTIONS, SKILL_TOOL_NAMES, register_skills
+    from .skills import (
+        SERVER_INSTRUCTIONS, SKILL_TOOL_NAMES, compact_schemas, register_skills)
 
     shim = FastMCP(name, log_level="ERROR", instructions=SERVER_INSTRUCTIONS)
     for tool_name, real_fn in _real_registry().items():
@@ -617,6 +618,7 @@ def build_shim_server(client: ShimClient, *, name: str = "origin-pro") -> FastMC
         shim.add_tool(_make_forwarder(tool_name, real_fn, client),
                       name=tool_name)
     register_skills(shim)
+    compact_schemas(shim)
     return shim
 
 

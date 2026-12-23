@@ -204,58 +204,35 @@ def set_plot_style(
     error_cap_width: float | None = None,
 ) -> str:
     """Set line/symbol/error-bar style for a data plot. Only the aspects you
-    pass are touched — everything else on that curve is left exactly as it
-    was.
+    pass are changed (None or "" = leave unchanged).
 
     Args:
         graph_name: Graph name
         plot_index: Data series index (1-based, order the datasets were
                     added; error-bar plots are not counted)
-        line_width: Line width in points (None = leave unchanged)
-        symbol_size: Symbol size (None = leave unchanged; not validated —
-                     Origin accepts any positive value, roughly 3-20 is the
-                     readable range)
-        symbol_shape: 0=auto (uses SYMBOL_SHAPES's per-plot-index default), else
-                      the LabTalk `-k` code, RE-VERIFIED live on Origin 2020:
-                      1=square, 2=circle, 3=triangle-up, 4=triangle-down,
-                      5=diamond, 6=plus, 7=x/cross, 8=asterisk. (9-12 render as
-                      a dash/vertical-bar/literal digit-or-letter glyph, not
-                      useful marker shapes — avoid them.) None = leave unchanged.
-        color: Color name (black, red, green, blue, cyan, magenta, yellow,
-               orange, purple, gray/grey). "" = leave unchanged.
-        rgb: Explicit "r,g,b" (each 0-255), e.g. "128,0,200", for per-curve
-             rainbow/gradient colors that named colors can't express. Overrides
-             `color` when given. "" = leave unchanged. Note: `add_second_y_axis`'s
-             `color` param uses this same "r,g,b" numeric form, not a named color.
-        open_symbol: True = open/hollow marker interior (publication standard),
-                     False = solid fill (LabTalk `set -kf 1` vs `0`). None =
-                     leave unchanged.
-        error_bar_width: Error-bar LINE width in POINTS (LabTalk `-erw`, NOT
-                     the same unit scale as `line_width`'s `-w`). None = leave
-                     unchanged. Requires the plot to have an adjacent error
-                     bar (from y_error_col or set_error_bars).
-        error_cap_width: Error-bar CAP (whisker) width (LabTalk `-erwc`). None
-                     = leave unchanged. Same adjacency requirement as above.
+        line_width: Line width in points
+        symbol_size: Symbol size (any positive value; about 3-20 is readable)
+        symbol_shape: 0=auto (by plot index), 1=square, 2=circle,
+                      3=triangle-up, 4=triangle-down, 5=diamond, 6=plus,
+                      7=x/cross, 8=asterisk. Avoid 9-12: they render as a dash,
+                      a bar, or a literal character.
+        color: black, red, green, blue, cyan, magenta, yellow, orange, purple,
+               gray/grey
+        rgb: "r,g,b" (each 0-255), e.g. "128,0,200", for any other color.
+             Overrides `color`.
+        open_symbol: True = hollow marker (publication standard), False = solid
+        error_bar_width: Error-bar LINE width in points. The plot must have
+                         error bars (y_error_col or set_error_bars).
+        error_cap_width: Error-bar CAP (whisker) width; same requirement.
 
-    GOTCHA (probe-verified, Origin 2020): every LabTalk flag below is sent as
-    its OWN `set <ds> -flag val;` call — combining e.g. `-c` and `-cf` (or
-    `-k`+`-kf`+`-z`) into ONE `set` command silently resets the plot to BLACK
-    or blanks the symbol. Never batch flags yourself via run_labtalk either.
-
-    NOTE on grouping: per-curve color/width/symbol/fill ALL apply only on
-    UNGROUPED plots (probe-confirmed — the earlier claim that line_width/
-    symbol still apply while grouped was WRONG). create_graph +
-    add_plot_to_graph build ungrouped plots (fine). If this call's result
-    looks right (the exported curve actually changed), the plot was already
-    ungrouped — no action needed. Only when a change here has NO visible
-    effect, on a grouped multi-curve plot (loaded project, or a single
-    multi-Y plotxy) that shares one color/style increment, call
-    ungroup_plots(graph_name) first, then re-style.
+    If a call has NO visible effect, the plot is probably grouped (loaded
+    project, or one multi-Y plotxy): color, width, and symbol then follow the
+    group. Call ungroup_plots(graph_name), then style again. Graphs from
+    create_graph + add_plot_to_graph are not grouped.
 
     Returns:
-        Success message. Raises ValueError if no aspect was given, or if
-        plot_index is out of range, or if error_bar_width/error_cap_width is
-        requested but the plot has no error bars.
+        Success message. Raises ValueError if no aspect was given, plot_index is
+        out of range, or an error-bar width is given but there are no error bars.
     """
     import time
     safe_graph_name = labtalk_name(graph_name, "graph_name")
@@ -514,19 +491,13 @@ def apply_publication_style(
     legend_entries: str = "",
     legend_position: str = "top-right"
 ) -> str:
-    """Apply complete publication styling to a graph in ONE call.
+    """Apply complete publication styling to a graph in ONE call: bold Arial
+    labels, a muted pastel color palette, 3.0 pt lines, readable tick spacing,
+    inward ticks, closed frame, and a borderless bold legend.
 
-    Sets bold Arial labels, a muted pastel color palette, 3.0 pt lines,
-    readable tick spacing, inward ticks, closed frame, and a borderless
-    bold legend in one call.
-
-    NOTE: per-curve COLOR, WIDTH, and SYMBOL all apply only on UNGROUPED plots
-    (probe-confirmed — a grouped plot's shared style increment overrides color
-    AND width AND symbol, not just color). Graphs built with create_graph +
-    add_plot_to_graph are ungrouped (fine). A grouped multi-curve plot (loaded
-    from a project, or a single multi-Y plotxy) will NOT take the palette —
-    call ungroup_plots(graph_name) first, then this. Axes/frame/labels apply
-    either way.
+    On a grouped multi-curve plot (loaded project, or one multi-Y plotxy) color,
+    width, and symbol do NOT apply: call ungroup_plots(graph_name) first. Graphs
+    from create_graph + add_plot_to_graph are not grouped.
 
     Args:
         graph_name: Graph name
@@ -786,24 +757,14 @@ def set_graph_font(
     Args:
         graph_name: Graph name
         font_name: Font family (e.g., Arial)
-        font_size: Font size in points (default 24)
+        font_size: Font size in points (default 24). Tick labels get
+                   max(font_size - 4, 16), a step smaller than the axis titles.
         target: "all", "axes", "title", "legend", "tick"
-        bold: Bold the targeted element(s). Axis titles and the graph title are
-              bolded via `\\b(...)` markup; tick labels honor this flag directly
-              (bold=False now leaves them un-bold, instead of the previous
-              always-bold behavior).
-
-    Note: for the "tick" (and "all") target, tick labels are sized at
-    max(font_size - 4, 16) — a step smaller than the axis titles, the usual
-    publication proportion; pass a larger font_size to enlarge them.
-
-    On a graph LOADED from a .opju the axis-title/legend font writes are now
-    read back (the size is confirmed) — live-verified reliable once the page is
-    activated, and it raises instead of reporting a false success if the write
-    is silently frozen.
+        bold: Bold the targeted elements; False makes tick labels un-bold
 
     Returns:
-        Success message
+        Success message. Raises if Origin did not take the font size (it can
+        happen on a graph loaded from a file).
     """
     safe_graph_name = labtalk_name(graph_name, "graph_name")
     safe_font_name = labtalk_string(font_name, "font_name")
@@ -1004,25 +965,18 @@ def set_tick_labels(
 ) -> str:
     """Format an axis's tick labels: numeric format, bold, decimal places, offset.
 
-    For a log axis Origin already renders ticks as powers of ten (10^n) by
-    default — set the scale with axis(op="scale", scale="log10"); there is no
-    separate "powers10" tick format on this build. On a linear axis, use
-    format="scientific" for the 1E3 style or "decimal" for plain numbers.
+    A log axis already shows powers of ten (10^n); set it with axis(op="scale",
+    scale="log10"). None leaves an aspect unchanged.
 
     Args:
         graph_name: Graph name
         axis: "x", "y", or "both" (default)
-        format: "decimal", "scientific", or "engineering" (None = leave)
-        bold: True/False to bold/unbold tick labels (None = leave)
-        decimal_places: Number of decimals to show, or -1 for auto (None = leave)
-        offset_pct: Perpendicular distance of the tick labels from the axis, in
-            % of the tick-label font size (the GUI's "Offset in % Point Size").
-            POSITIVE pulls the labels TOWARD the axis (smaller gap); negative
-            pushes them away; 0 is Origin's default. Applied to each axis's
-            perpendicular direction (x → vertical, y → horizontal), so it is the
-            single knob for the axis→tick-label gap. None = leave untouched. Use
-            a positive value to tighten Origin's default gap toward a
-            matplotlib-style look.
+        format: "decimal", "scientific" (1E3 style), or "engineering"
+        bold: True/False to bold/unbold tick labels
+        decimal_places: Number of decimals to show, or -1 for auto
+        offset_pct: Gap between the axis and its tick labels, in % of the
+            tick-label font size. POSITIVE pulls the labels TOWARD the axis,
+            negative pushes them away, 0 is Origin's default.
 
     Returns:
         Success message

@@ -1,143 +1,59 @@
 # LabTalk Gotchas
 
-The full, probe-verified ledger of LabTalk/COM quirks discovered while
-building and hardening this server (Origin Pro 2020). `run_labtalk`'s
-docstring keeps only a short safety-critical list at the point of use; this
-skill is the detailed reference — read it before writing non-trivial raw
-LabTalk, or when a typed tool's result looks wrong and you need to know why.
+LabTalk/COM quirks found by live probes on Origin Pro 2020 (or 2018 where noted). Most explain a "success" that changed nothing.
 
 ## When To Use
 
-Use this before writing raw `run_labtalk` scripts, or when a styling/analysis
-call through any tool silently no-ops or looks wrong on a loaded/reloaded
-graph — most of these gotchas explain a "success" message that didn't do
-anything.
+Use this before writing raw `run_labtalk` scripts, or when a styling or analysis call silently does nothing or looks wrong, especially on a loaded graph.
 
-## P8: never batch `-flag`s in one `set` command
+## Setting plot styles with `set`
 
-Probe-confirmed on Origin 2020: combining multiple `-flag`s in ONE
-`set <dataset> ...` command (e.g. `-c` + `-cf`, or `-k` + `-kf` + `-z`)
-silently corrupts the plot — colors reset to BLACK, or the symbol blanks out.
-This reproduces reliably; it is not a timing fluke. Evidence: the 2026-07-10
-flag-batching probe found every combined-flag script produced a visibly wrong
-plot even though `execute_labtalk` returned success. Send exactly ONE flag per
-`set <ds> -flag val;` call. `set_plot_style` and `apply_publication_style`
-both do this; never batch flags yourself via `run_labtalk` either.
-
-## `layer.x2/y2.majorTicks` — never write it
-
-`layer.x2.majorTicks` / `layer.y2.majorTicks` set to 0 wipes the NUMBER LABELS
-on ALL FOUR axes, not just the opposite side. Use `layer.<ax>.ticks = 0` to
-remove tick MARKS instead (`axis(op="tick", tick_direction="none")` does
-this). Never write `majorTicks` directly from `run_labtalk`.
-
-## `-w`/`-erw`/`-erwc` unit tables
-
-Line width and error-bar width are NOT the same unit scale — this is the
-single most common mistake when styling from raw LabTalk:
+- **One `-flag` per `set <ds> -flag val;` call.** Combining flags (`-c` + `-cf`, or `-k` + `-kf` + `-z`) reliably corrupts the plot while reporting success: colors turn BLACK or the symbol blanks out. `set_plot_style` and `apply_publication_style` already send them one by one.
+- **`set` silently fails when the graph is not active.** Run `win -a <graph>` first.
+- Width units differ:
 
 | LabTalk flag | What it sets | Unit |
 | --- | --- | --- |
 | `set <ds> -w <n>` | data-line width | ~200 units per point (500 ≈ 2.5pt) |
-| `set <er> -erw <n>` | error-bar LINE width | POINTS directly |
-| `set <er> -erwc <n>` | error-bar CAP (whisker) width | POINTS directly |
+| `set <er> -erw <n>` | error-bar LINE width | POINTS |
+| `set <er> -erwc <n>` | error-bar CAP (whisker) width | POINTS |
 
-Passing a `-w`-scale value (e.g. 550) into `-erw` makes bars explode visually
-— that is a units mistake, not an Origin bug. `-ew` is a silent no-op on an
-error plot; use `-erw`.
+  A `-w`-scale value (e.g. 550) in `-erw` makes the bars explode. `-ew` does nothing on an error plot; use `-erw`.
+- Symbol codes for `-k`: 1 square, 2 circle, 3 triangle-up, 4 triangle-down, 5 diamond, 6 plus, 7 x/cross, 8 asterisk. Avoid 9-12 (a dash, a bar, or a literal glyph).
+- **Error-bar plots are separate entries in `DataPlots`.** Give them only a color and `-erw`/`-erwc`; symbol or line commands redraw them as connected lines.
+- `%C` can fail through COM. Use plot names from `FindGraphLayer().DataPlots`, as the typed tools do.
 
-## Symbol shape `-k` codes
+## Ticks, labels, and titles
 
-Re-verified live on Origin 2020:
+- **Never write `layer.x2.majorTicks` or `layer.y2.majorTicks`**: 0 wipes the NUMBER LABELS on ALL FOUR axes. To remove tick marks use `layer.<ax>.ticks = 0` (`axis(op="tick", tick_direction="none")`).
+- Tick-label gap (`set_tick_labels(offset_pct=...)`): `layer.x.label.offsetV` for the X axis, `layer.y.label.offsetH` for the Y axis, i.e. the perpendicular direction. Positive pulls labels TOWARD the axis; 0 is Origin's default.
+- Ticks sit at multiples of `inc` from 0 and `layer.x.anchor` does nothing. Workaround: shift the data and relabel with `layer.x.label.formula$="x+1"`.
+- One tick label cannot be moved or hidden (`nSpecialTicks`, `label.skip`, `label.first` do not work; "Special Ticks" is GUI only). The two "0" labels at the origin do not collide anyway: X's is below the frame, Y's to its left.
+- Bold titles with markup, `\b(Label)`; the `.bold` properties are unreliable. Labels support only `\b \i \u \+ \- \g \f`; for ×, Å, μ, ° use the character, not `\x()`.
 
-| Code | Shape |
-| --- | --- |
-| 1 | square |
-| 2 | circle |
-| 3 | triangle-up |
-| 4 | triangle-down |
-| 5 | diamond |
-| 6 | plus |
-| 7 | x / cross |
-| 8 | asterisk |
-| 9-12 | render as a dash/vertical-bar/literal glyph — not useful shapes, avoid |
+## Right axis of a dual-Y graph
 
-## Tick-label offset property names (`offsetV`/`offsetH`)
-
-`set_tick_labels(offset_pct=...)` writes `layer.x.label.offsetV` for the X
-axis and `layer.y.label.offsetH` for the Y axis — the property name swaps
-axis letter for the PERPENDICULAR direction (an X-axis label moves
-vertically; a Y-axis label moves horizontally), which is not obvious from
-the property name alone. Positive values pull labels TOWARD the axis;
-negative pushes them away; 0 is Origin's default.
-
-## `y2`/`YR` right-axis recipe (dual-Y color/title)
-
-The visible right axis on a dual-Y graph is the SECOND layer's **`y2`**
-(positional right) axis — NOT its `y` (that is layer 2's hidden LEFT axis;
-writing `layer.y.*` there is a silent no-op, the trap that made the right
-axis look unreachable). With the graph active and layer 2 selected:
+The visible right axis is layer 2's **`y2`**. Layer 2's `y` is a hidden LEFT axis, so `layer.y.*` and `yl` there do nothing visible.
 
 ```text
 win -a <graph>; page.active=2;
 layer.y2.color=color(214,96,77);        // right axis LINE + its ticks
 layer.y2.label.color=color(214,96,77);  // right tick-NUMBER labels
 doc -uw;
+yr.text$="\b(Magnetization (emu/g))";   // title: a separate object, YR; bold via \b()
+YR.color=color(214,96,77);              // title color (YR.bold=1 does nothing)
+YR.fsize=35;                            // title size
 ```
 
-`add_second_y_axis(..., color="r,g,b")` emits exactly this. The right-axis
-TITLE is a separate object, the `YR` text object (not `yl`):
+`add_second_y_axis(..., color="r,g,b")` does the first part. On layer 1, `layer.y.color` colors only the line and ticks; the LEFT title needs `YL.color=color(...)`.
 
-```text
-yr.text$="\b(Magnetization (emu/g))";  // title text + BOLD via \b()
-YR.color=color(214,96,77);              // title color (YR.bold=1 no-ops)
-YR.fsize=35;                             // title size
-```
+**Line width on layer 2** needs the full sequence `win -a <graph>; page.active=2; set <ds> -w <n>; doc -uw;` plus about 2 s to settle. It saturates around `-w 8`; for a thicker line, plot a scaled copy of the data on layer 1 and use `set_plot_style(line_width=...)`.
 
-For layer 1, the LEFT title colors via `YL.color=color(...)` (`layer.y.color`
-alone colors only layer 1's line + ticks, not its title).
+## New, loaded, and changed graphs
 
-## Layer-2 `set -w` protocol (connecting-line width on the right axis)
-
-Layer-2 line width via `set <ds> -w <n>` looks non-deterministic ("flaky")
-unless you follow the full protocol: `win -a <graph>; page.active=2;
-set <ds> -w <n>; doc -uw;` plus a ~2s settle (5/5 repeats identical live). It
-SATURATES around `-w 8` (`w=8` and `w=20` render identically) — to exceed
-that thickness, plot a scaled copy of the data on layer 1 and style it there
-with `set_plot_style(line_width=...)` instead.
-
-## Settle race after page creation
-
-A `set`/`layer.*` command issued through `run_labtalk` immediately after
-`create_graph`/`add_plot_to_graph`/`plotxy` can silently no-op (return
-`false`, or return `true` and apply nothing) for the FIRST 1-3 commands,
-because the new page has not finished settling. The typed tools
-(`set_plot_style`, `axis`, etc.) go through a settle barrier that prevents
-this; raw `run_labtalk` does not. If you must style right after building,
-prefer the typed tool, or issue a throwaway `doc -uw;` and re-issue, or pass
-`window=<graph>` and expect the first call may need a retry.
-
-## Reading a curve's style: `%($(i))` breaks when the curve has a comment
-
-Observed on Origin 2018 (2026-11-23). The usual loop idiom
-`get %($(i)) -c c1;` (look up the i-th dataset name in the active layer, then
-read its color) fails as soon as that curve's column has a COMMENT:
-`%($(i))` substitutes the comment text — often with spaces — instead of the
-dataset name, so `get` reports a syntax/unknown-dataset error. Use a range
-variable bound to the plot index instead, which never goes through the
-comment:
-
-```text
-range p=1;          // 1st plot in the active layer (p=2 for the 2nd, ...)
-get p -c c1;        // color of that plot into c1
-```
-
-## Adding a curve (`plotxy`) resets the axis ranges
-
-Observed on Origin 2018 (2026-11-23). `plotxy` into an existing graph layer
-rescales the layer to fit the new data, overwriting `layer.x.from/to` and
-`layer.y.from/to` that were set by hand. Read the ranges BEFORE plotting and
-write them back after, then `doc -uw;`:
+- **New page**: the FIRST 1-3 raw `set`/`layer.*` commands after `create_graph`/`add_plot_to_graph`/`plotxy` can do nothing, even when they return true. The typed tools wait for the page; with raw LabTalk, issue a throwaway `doc -uw;` and send the command again, or pass `window=<graph>` and expect one retry.
+- **Graph loaded from a `.opju`**: it can report zero plots, and styling then does nothing. The typed tools activate the page, re-acquire the layer, and raise if plots are still missing; then recreate the graph (`create_graph`) instead of editing it.
+- **`plotxy` into an existing layer changes the axis ranges** (Origin 2018), and still reports success. Use `rescale:=0`, or save and restore:
 
 ```text
 double x1=layer.x.from, x2=layer.x.to, y1=layer.y.from, y2=layer.y.to;
@@ -146,62 +62,53 @@ layer.x.from=x1; layer.x.to=x2; layer.y.from=y1; layer.y.to=y2;
 doc -uw;
 ```
 
-Check the axes with `axis`/`get_labtalk_variable` (or an exported image)
-after any `plotxy`, since the call itself still reports success.
+- **`plotxy` groups the curves it adds** (2018), so one curve's color is taken over by the group. Run `layer -gu;` or `ungroup_plots` before styling.
+- **`plotxy` rebuilds the legend** (2018). Set the legend last.
+- **Several graphs from a template in ONE script can become layers of one graph** (2018). Create one graph per `run_labtalk` call.
+- New graphs land in the current Project Explorer folder (2018); go there first with `pe_cd`.
+- **Removing one of several plots of the same dataset**: `layer -e <dataset>` and `range r; delete r` remove EVERY copy. Use `remove_plot(plot_index=n)`.
 
-## Other traps seen in real use (Origin 2018)
+## Legends
 
-Each of these reported success, or a misleading error, while doing something
-else. They were seen in use, not probed systematically.
+- Legend text comes from the columns' Long Names: set those, then `legend -r`. `set_legend` and `apply_publication_style` do this too, so an axis title built from the long name, such as `%(?Y)`, changes with it (2018); set axis titles afterwards with `axis`.
+- To move a legend outside the frame, set `legend.attach = 1` and then `legend.left` TWICE; Origin clamps the first assignment back inside.
 
-- **`newsheet`/`impCSV` change the book**: they can rename the workbook and
-  open sparkline graph windows. Use `import_data`, which returns the real book
-  name and cleans up, or re-read the names with `list_worksheets`.
-- **`plotxy` groups the curves it adds**, so a color set on one is taken over
-  by the group. Run `layer -gu;` (or `ungroup_plots`) before styling.
-- **`plotxy` rebuilds the legend** and moves the axes. `rescale:=0` keeps the
-  axes; set the legend last.
-- **Several graphs made from a template in ONE script can end up as layers of
-  one graph.** Create one graph per `run_labtalk` call.
-- **`set %C -b/-e` limits the rows of the DATASET, not of one curve**: every
-  other graph that shares the dataset loses the same points.
-- **Short range names such as `T`, `M` or `F` can fail** as `range` variables.
-  Use longer names (`rngTemp`).
-- **New graphs land in the current Project Explorer folder.** Go to the wanted
-  folder with `pe_cd` first.
-- **`set_legend` and `apply_publication_style` store legend text in the
-  columns' Long Names.** An axis title built from the long name, such as
-  `%(?Y)`, changes with it; set the axis titles afterwards with `axis`.
+## Worksheets and data
 
-## Readable properties vs. the missing-value sentinel
+- **`[Book]Sheet!col(n).type = ...` is silently ignored.** Activate the sheet and use `wks.col(n).type`.
+- **Missing-value cell**: `col(<c>)[<r>]=0/0;`. `NANUM` does nothing. `set_worksheet_data` does this for `null`/`NaN`.
+- **`newsheet`/`impCSV` can rename the workbook** and open sparkline windows (2018). Use `import_data`, or read the names again with `list_worksheets`.
+- **`set %C -b/-e` limits the rows of the DATASET, not of one curve** (2018): every other graph of that dataset loses the same points.
+- **Short range names such as `T`, `M`, or `F` can fail** (2018). Use longer names (`rngTemp`).
+- **`%($(i))` returns the column's COMMENT if it has one** (2018), so `get %($(i)) -c c1;` fails. Use a range on the plot index:
 
-`layer.x/y.*` properties (from/to/inc/thickness/ticks/majorLen) read back
-real values; `layer.x2/y2.*` (opposite-axis) reads more often return
-Origin's "missing" sentinel — a tiny near-zero float (e.g.
-`-1.23456789e-300`), not a huge negative number, and not the same as a
-genuine zero. `run_labtalk`'s `capture` translates that sentinel to the
-string `"missing"` instead of leaking the raw float.
+```text
+range p=1;          // 1st plot in the active layer (p=2 for the 2nd, ...)
+get p -c c1;        // color of that plot into c1
+```
 
-## Missing-value cells: `0/0`, not `NANUM`
+## Reading values back
 
-To write an Origin missing-value cell from LabTalk, use
-`col(<c>)[<r>]=0/0;` — `NANUM` is a no-op on this build. `set_worksheet_data`
-does this for you when a cell is `null`/`NaN` in the input; it also checks
-the write actually landed before reporting success.
+- `layer.x/y.*` (from/to/inc/thickness/ticks/majorLen) read back real values. `layer.x2/y2.*` often return Origin's "missing" value, a tiny number (e.g. `-1.23456789e-300`) that is not a real zero; `run_labtalk`'s `capture` returns it as `"missing"`.
+- Read fit statistics before `nlend`; they can reset after it.
 
-## Hard limitations (no scriptable route exists)
+## Commands behind the typed tools
 
-Two Origin 2020 features have NO scriptable route — every documented and
-undocumented flag was tried live and no-ops (byte-identical export, zero
-visible effect), so don't spend time hunting for one:
+| Task | Working form | Tool |
+| --- | --- | --- |
+| Export | `expGraph` needs a directory in `path:=`, plus `filename:=` and `overwrite:=replace`; a full file path or a missing argument opens a dialog. Pixel width: `tr1.unit:=2 tr1.width:=<px>` | `export_graph` |
+| Save a template | `save -t <window> <fullpath.otpu>` (`-tj` for `.otp`); without both window and full path a dialog opens | `save_graph_template` |
+| Arrowheads | `arrowEndShape`/`arrowBeginShape` (1=filled, 2=chevron), `arrowEndLength`, `arrowEndWidth`; not `arrowEnd`/`arrowEndType` | `annotate` |
+| Load a palette | `layer.cmap.load(<name>.pal); layer.cmap.updateScale()`, with the `()` | `colormap` |
+| More color levels | `layer.cmap.numMajorLevels=<n>; layer.cmap.setLevels(1); layer.cmap.updateScale();`. `rp.colormap.*` and `numColors=<n>; setLevels();` do nothing | `colormap` |
 
-- **Bar/column fill PATTERN (hatch)**: `set <ds> -pfp/-pfw/-pfc` (the
-  documented flags), indexed patterns `-pfpd/-pfpi`, the range tree
-  `rp.pattern.*`, and the plot-object tree `layer.plotN.pattern.*` all
-  no-op. Apply hatching in PPT/Illustrator, or distinguish series by color
-  instead.
-- **Plot TRANSPARENCY / alpha**: `set <ds> -paap/-paal/-paas`,
-  `rr.transparency`, `layer.transparency`, `page.transparency` all return
-  success but no-op. Use fully-opaque colors, or composite the alpha in PPT.
-  (Unconfirmed future candidate: the `originpro` Python package's
-  `Plot.transparency()` method — not installed in this environment to test.)
+## Autosave
+
+A project that was never saved to disk has no file to autosave to, so destructive tools run without that safety net. Call `save_project` with a path first.
+
+## Hard limitations (no scriptable route in Origin 2020)
+
+Every route below reports success and changes nothing, so do not look for another:
+
+- **Bar/column fill PATTERN (hatch)**: `set <ds> -pfp/-pfw/-pfc`, `-pfpd/-pfpi`, `rp.pattern.*`, `layer.plotN.pattern.*`. Add hatching in PPT/Illustrator, or tell series apart by color.
+- **Plot TRANSPARENCY**: `set <ds> -paap/-paal/-paas`, `rr.transparency`, `layer.transparency`, `page.transparency`. Use opaque colors, or add it in PPT. (Untested: `Plot.transparency()` of the `originpro` Python package.)

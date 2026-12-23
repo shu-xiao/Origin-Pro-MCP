@@ -226,58 +226,43 @@ def curve_fit(
     peaks: int = 1,
     peak_centers: str = ""
 ) -> str:
-    """Perform curve fitting on worksheet data.
+    """Fit a curve to worksheet data.
 
     Args:
         data_book: Source workbook name
         data_sheet: Source sheet name
         x_col: X column number (1-based)
         y_col: Y column number (1-based)
-        function: Fitting function. Built-in options:
-                  line, poly2-5, exp1, exp2, expgrow1, expdecay1,
-                  gauss, lorentz, voigt, power, lognormal, logistic,
-                  boltzmann, hill, sine
+        function: line, poly2-5, exp1, exp2, expgrow1, expdecay1, gauss,
+                  lorentz, voigt, power, lognormal, logistic, boltzmann, hill,
+                  sine
         y_error_col: Y error column (1-based, 0=none). When given, points are
                      weighted by 1/error^2 (Origin's "instrumental" weighting).
-        plot_on_graph: Optional name of an existing graph — the fitted
-                       curve is drawn on it as a line (paper style:
-                       data symbols + fit line). Also keeps the fit
-                       report sheets in the workbook.
-        x_min: Optional lower X bound — restrict the fit to rows whose X is
-               >= x_min. Use with x_max to fit a single peak/region and
-               exclude a baseline or a neighboring feature outside the range.
-        x_max: Optional upper X bound — restrict the fit to rows whose X is
-               <= x_max. Either bound may be given alone. The restriction is
-               applied as a contiguous row block (X is assumed monotonic, as
-               spectra are); a "line" fit with a range uses the NLFit engine.
-        peaks: Number of peaks to fit simultaneously (deconvolution). Default 1
-               (single-peak, unchanged). peaks>1 fits N overlapping peaks of the
-               same function at once (XRD/XPS/Raman); ONLY valid for gauss,
-               lorentz and voigt. Composes with x_min/x_max (restrict the range,
-               then deconvolve within it).
-        peak_centers: For peaks>1, optional "x1,x2,..." initial centre guesses,
-               one per peak (count must equal peaks). When empty, Origin's
-               built-in initialisation is used (works well on well-separated
-               peaks; supply centres for tightly overlapping or noisy spectra).
+        plot_on_graph: Existing graph to draw the fitted curve on as a line.
+                       Also keeps the fit report sheets in the workbook.
+        x_min: Fit only rows with X >= x_min, e.g. to isolate one peak or
+               exclude a baseline
+        x_max: Fit only rows with X <= x_max. Either bound may be given alone.
+               The rows are taken as one contiguous block, so X must be
+               monotonic.
+        peaks: Number of overlapping peaks to fit at once (default 1). peaks>1
+               ONLY for gauss, lorentz, voigt; can be combined with x_min/x_max.
+        peak_centers: For peaks>1, optional "x1,x2,..." initial centers, exactly
+               one per peak. Give them for tightly overlapping or noisy spectra;
+               empty = Origin's own initial guess.
 
     Returns:
-        JSON with fitted parameters and statistics. Parameter keys are
-        stable across calls for a given function (e.g. "line" always
-        reports "intercept"/"slope", never "A"/"B"). Each parameter has
-        a "value"; "std_error" is also present except for a "line" fit
-        with plot_on_graph="" (the fast fitlr path does not expose fit
-        std errors, only NLFit does). Statistics include r_squared always,
-        plus sum_sq_residuals/reduced_chi_sq/dof for all functions except
-        a "line" fit with plot_on_graph="". Special case: for
-        function="power", the result has NO "parameters" key — Origin
-        2020 cannot read the exponent back over COM, so only a
-        "parameters_note" string is returned instead.
-        For peaks>1 the shape differs: "peaks" (the count), a shared
-        "baseline" {"y0": {...}}, and "parameters" keyed "peak_1".."peak_N",
-        each a block of that function's per-peak parameters (gauss/lorentz:
-        xc/w/A; voigt: xc/A/wG/wL) with value/std_error where readable. When
-        plot_on_graph is given, the cumulative fit envelope is drawn as the fit
-        line and each per-peak component as a thin line.
+        JSON with "parameters" (each with "value", and "std_error" where
+        available) and "statistics" (r_squared, sum_sq_residuals,
+        reduced_chi_sq, dof). Parameter names are fixed per function; "line"
+        reports "intercept"/"slope". A plain "line" fit (no plot_on_graph,
+        y_error_col, or X range) returns only values and r_squared.
+        function="power" has NO "parameters", only a "parameters_note": Origin
+        2020 cannot read them back.
+        For peaks>1: "peaks" (the count), a shared "baseline" {"y0": {...}}, and
+        "parameters" keyed "peak_1".."peak_N" (gauss/lorentz: xc/w/A; voigt:
+        xc/A/wG/wL). plot_on_graph then draws the summed fit as the fit line and
+        each peak as a thin line.
     """
     safe_book = labtalk_name(data_book, "data_book")
     safe_sheet = labtalk_name(data_sheet, "data_sheet")

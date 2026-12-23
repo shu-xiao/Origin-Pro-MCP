@@ -117,7 +117,9 @@ def _kill_lockfile_daemon(lockfile: str) -> None:
 def test_shim_schema_is_byte_identical_for_all_tools():
     from origin_pro_mcp import server  # noqa: F401 — registers all tools
     from origin_pro_mcp.app import mcp as real_mcp
+    from origin_pro_mcp.skills import compact_schemas
 
+    compact_schemas(real_mcp)  # as app.main() does before it serves
     real_tools = real_mcp._tool_manager._tools
     # A client that never connects (heartbeat off) — schema build is offline.
     client = shim.ShimClient(heartbeat_interval=0)

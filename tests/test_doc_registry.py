@@ -17,7 +17,7 @@ import origin_pro_mcp.server  # noqa: E402,F401
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 README = REPO_ROOT / "README.md"
-SKILL = REPO_ROOT / "src" / "origin_pro_mcp" / "skills" / "publication-figure.md"
+SKILLS = REPO_ROOT / "src" / "origin_pro_mcp" / "skills"
 
 # Identifiers that appear as `name(...)` in the docs but are NOT MCP tools
 # (LabTalk/COM helpers, rich-text markup, or generic prose functions).
@@ -65,13 +65,14 @@ def test_readme_tool_references_are_registered():
     assert not unknown, f"README.md references unregistered tool names: {sorted(unknown)}"
 
 
-def test_skill_tool_references_are_registered():
+@pytest.mark.parametrize("skill", ["publication-figure.md", "colormap-3d-figures.md"])
+def test_skill_tool_references_are_registered(skill):
     registered = _registered_tool_names()
-    text = SKILL.read_text(encoding="utf-8")
+    text = (SKILLS / skill).read_text(encoding="utf-8")
     referenced = _referenced_names(text)
     unknown = referenced - registered
     assert not unknown, (
-        f"publication-figure.md references unregistered tool names: {sorted(unknown)}"
+        f"{skill} references unregistered tool names: {sorted(unknown)}"
     )
 
 
@@ -80,3 +81,14 @@ def test_readme_tool_count_matches_registry():
     match = re.search(r"Available Tools \((\d+) total\)", README.read_text(encoding="utf-8"))
     assert match, "README.md is missing the 'Available Tools (N total)' header"
     assert int(match.group(1)) == len(registered)
+
+
+def test_every_tool_describes_its_parameters():
+    """The description is all the client shows about a parameter."""
+    missing = [
+        f"{tool.name}.{param}"
+        for tool in mcp._tool_manager._tools.values()
+        for param in tool.parameters["properties"]
+        if not re.search(rf"\b{param}\b", tool.description)
+    ]
+    assert not missing, missing

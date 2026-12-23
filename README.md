@@ -84,7 +84,7 @@ Copy-paste rules to self-configure the `origin-pro` MCP with zero human steps:
    ```
    From WSL, call `uvx.exe` instead of `uvx` (see Option A below).
 3. **Critical UNC rule.** If you point at a **local checkout** from WSL, the repo MUST live under a **Windows drive** (e.g. `C:\Users\YOU\Origin-Pro-MCP`). **Never** reference it through a `\\wsl.localhost\...` UNC path: the background daemon (`python -m origin_pro_mcp.daemon`) cannot resolve a `-m` module or a working directory over UNC, so it fails silently (Origin never opens). `uvx`/`pip install` avoid this entirely.
-4. **Skills.** The server bundles two skills, served by **`list_skills`** and **`get_skill(name)`**: `publication-figure` (read it before building or styling a figure for a paper, thesis, or talk) and `labtalk-gotchas` (read it before writing a non-trivial `run_labtalk` script, or when a styling call reports success but the export shows no change). No file copying is needed — skills ship inside the package.
+4. **Skills.** The server bundles three skills, served by **`list_skills`** and **`get_skill(name)`**: `publication-figure` (read it before building or styling a figure for a paper, thesis, or talk), `colormap-3d-figures` (heatmaps, contours, and 3D plots) and `labtalk-gotchas` (read it before writing a non-trivial `run_labtalk` script, or when a styling call reports success but the export shows no change). No file copying is needed — skills ship inside the package.
 
 ### 1. Prerequisites
 

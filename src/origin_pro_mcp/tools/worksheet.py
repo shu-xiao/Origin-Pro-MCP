@@ -1192,40 +1192,28 @@ def import_data(
     delimiter: str = ",",
     sparklines: bool = False,
 ) -> str:
-    """Import a data file into an Origin worksheet.
+    """Import a data file into a new Origin workbook.
 
     Args:
-        file_path: Path to the file (Windows or WSL style). May ALSO be a
-            DIRECTORY or a glob pattern (e.g. C:\\data or C:\\data\\*.csv) to
-            batch-import every data file (csv/txt/dat/xls/xlsx) it matches,
-            each into its own book named from the file stem.
-        format: "auto" (detect by extension; default), "csv" (text/CSV), or
-            "excel" (.xls/.xlsx). "auto" treats .xls/.xlsx/.xlsm as Excel and
-            everything else as CSV/text.
-        book_name: Optional workbook name for the result. Without it, and in
-            batch mode, the new book is named from the file stem.
-        delimiter: Column delimiter for CSV/text: "," (default), "tab", ";",
-            "|", or " " (ignored for Excel).
-        sparklines: CSV/text import only. Whether to allow Origin's auto-
-            generated sparkline mini-graph windows (default False =
-            suppressed — an unsuppressed CSV import can spawn a dozen-plus
-            throwaway graph windows, bloating the project). Applied per file in
-            batch mode.
+        file_path: File to import (Windows or WSL style). A DIRECTORY or a glob
+            pattern (e.g. C:\\data or C:\\data\\*.csv) imports every matching
+            csv/txt/dat/xls/xlsx file, each into its own book; at most the first
+            20 matches, and a "note" says so.
+        format: "auto" (default: .xls/.xlsx/.xlsm = Excel, anything else = CSV/
+            text), "csv", or "excel".
+        book_name: Workbook name. Without it, and for several files, the book is
+            named from the file stem.
+        delimiter: CSV/text only: "," (default), "tab", ";", "|", or " ".
+        sparklines: CSV/text only. True keeps the mini-graph windows Origin
+            creates on import, often a dozen or more (default False).
 
     Returns:
-        Single file: JSON object {"name": <actual workbook name>,
-        "requested_name": <book_name if given, else null>, "renamed": <bool,
-        true if Origin gave the workbook a different name>, "file":
-        <file_path>}; CSV/text also adds {"sparklines_suppressed": <bool>,
-        "sparklines_deleted": <int>}.
-        Batch (directory/glob): JSON object {"batch": true, "matched": <int
-        files matched>, "imported": <int succeeded>, "results": [{"file",
-        "name"/"error", "ok"}, ...]} — partial failures are reported per file,
-        not fatal. If more than 20 files match, only the first 20 are imported
-        and a "note" says so.
-        Use the returned "name" (per-file "name" in batch mode) directly for
-        follow-up calls — it is already the actual workbook name, so there is
-        no need to call list_worksheets just to find out what Origin named it.
+        One file: JSON {"name", "requested_name" (or null), "renamed", "file"};
+        CSV/text adds "sparklines_suppressed" and "sparklines_deleted".
+        Several files: JSON {"batch": true, "matched", "imported", "results":
+        [{"file", "name" or "error", "ok"}, ...]}; one failed file does not stop
+        the others.
+        "name" is the actual workbook name: use it in later calls.
     """
     if _is_batch_target(file_path):
         return _import_batch_impl(file_path, format, delimiter, sparklines)
