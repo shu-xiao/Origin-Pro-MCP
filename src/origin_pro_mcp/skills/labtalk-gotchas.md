@@ -105,7 +105,7 @@ get p -c c1;        // color of that plot into c1
 
 ## Autosave
 
-A project that was never saved to disk has no file to autosave to, so destructive tools run without that safety net. Call `save_project` with a path first.
+Autosave is off unless the user turned it on (`ORIGIN_PRO_MCP_AUTOSAVE=on`), so destructive tools normally run without a save first. Before a risky step, call `save_project`: with a path if the project was never saved. If the user may not want their file overwritten, save to a new path.
 
 ## Hard limitations (no scriptable route in Origin 2020)
 
