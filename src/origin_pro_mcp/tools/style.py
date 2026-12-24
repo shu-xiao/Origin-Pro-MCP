@@ -330,10 +330,11 @@ def set_plot_style(
             for flag in flags:
                 _set(pname, flag)
         rebuild_legend(safe_graph_name, legend_texts)
-        if c is not None and idx > 0:
+        if c is not None and (idx > 0 or rgb):
             columns_note = (
-                "; WARNING: Origin picks the colors of side-by-side columns after "
-                "the first series, so this color probably does not show")
+                "; WARNING: of side-by-side columns only the first series takes a "
+                "color, and only a named one (color=..., not rgb); Origin picks the "
+                "others, so this color probably does not show")
     else:
         for flag in flags:
             _set(pname, flag)
@@ -695,8 +696,8 @@ def apply_publication_style(
             "palette doesn't look right"
         )
     if several_columns:
-        grouping_note = ("; NOTE: the columns stand side by side; Origin picks their "
-                         "colors after the first series")
+        grouping_note = ("; NOTE: the columns stand side by side, so Origin picks their "
+                         "colors and the palette does not show")
     requested_labels = [a for a, lbl in (("x", x_label), ("y", y_label)) if lbl]
     if not requested_labels:
         labels_phrase = "Arial bold labels"

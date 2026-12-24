@@ -74,4 +74,21 @@ def test_colour_is_set_while_ungrouped(columns, monkeypatch):
     at = [next(i for i, s in enumerate(order) if part in s)
           for part in ("layer -gu;", "set Book1_B -cf", "layer -g;")]
     assert at == sorted(at)
-    assert "Origin picks the colors" in style.set_plot_style("Graph1", 2, color="red")
+    # Only a named colour on the first series survives the grouping.
+    assert "WARNING" in style.set_plot_style("Graph1", 2, color="red")
+    assert "WARNING" in style.set_plot_style("Graph1", 1, rgb="255,140,0")
+
+
+def test_bar_owners_are_noted_before_grouping(columns, monkeypatch):
+    """Grouping lists the bars after all columns."""
+    done = []
+    monkeypatch.setattr(style_helpers, "execute_labtalk", lambda s: done.append(s) or True)
+    monkeypatch.setattr(style_helpers, "_read_bar_owners", lambda _g: {"E2": "Book1_C"})
+    monkeypatch.setattr(style_helpers, "note_bar_owner",
+                        lambda _g, err, data: done.append((err, data)))
+    infos = [{"name": n, "is_error": bool(owner), "owner": owner} for n, owner in (
+        ("Book1_B", ""), ("E1", "Book1_B"), ("Book1_C", ""), ("E2", "Book1_C"))]
+    with style_helpers.ungrouped_columns("Graph1", infos):
+        pass
+    assert [d for d in done if isinstance(d, tuple)] == [("E1", "Book1_B")]
+    assert done.index(("E1", "Book1_B")) < done.index("win -a Graph1; layer -g;")

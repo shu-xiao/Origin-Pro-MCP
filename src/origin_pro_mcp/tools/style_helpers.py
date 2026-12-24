@@ -698,8 +698,16 @@ def ungrouped_columns(graph_name: str, infos: list | None = None):
     Yields True if there are several. Origin draws ungrouped ones on top of each
     other, and while they are grouped it ignores colours. After grouping only the
     first series keeps its own; Origin picks the others."""
+    if infos is None:
+        infos = get_plot_info(graph_name)
     several = len(column_plots(graph_name, infos)) > 1
     if several:
+        # Grouping lists the error bars after all columns, so the order no longer
+        # tells whose they are.
+        noted = _read_bar_owners(graph_name)
+        for info in infos:
+            if info["is_error"] and info["owner"] and noted.get(info["name"]) != info["owner"]:
+                note_bar_owner(graph_name, info["name"], info["owner"])
         execute_labtalk(f"win -a {graph_name}; layer -gu;")
     try:
         yield several
