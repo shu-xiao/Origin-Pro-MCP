@@ -137,8 +137,8 @@ def test_set_error_bars_draws_them_live(live_origin, tmp_path, later_sheet):
 
 
 def test_error_bars_follow_their_own_curve_live(live_origin):
-    """remove_plot takes along the error plots that follow a curve, so bars set
-    later on the first of two curves must be listed right after it."""
+    """Origin 2018 lists bars set later after all curves; remove_plot must still
+    take along the bars of its own curve only."""
     from origin_pro_mcp.tools.graph import (
         add_plot_to_graph, create_graph, remove_plot, set_error_bars,
     )
@@ -152,7 +152,8 @@ def test_error_bars_follow_their_own_curve_live(live_origin):
     g = _name(create_graph("EBOrdG", book, sheet, 1, 2, plot_type="scatter"))
     add_plot_to_graph(g, book, sheet, 1, 3, plot_type="scatter")
     set_error_bars(g, book, sheet, y_col=2, err_col=4)
-    assert [p["is_error"] for p in get_plot_info(g)] == [False, True, False]
+    infos = get_plot_info(g)
+    assert [p["owner"] for p in infos if p["is_error"]] == [infos[0]["name"]]
     remove_plot(g, 1)
     assert [p["is_error"] for p in get_plot_info(g)] == [False]
 

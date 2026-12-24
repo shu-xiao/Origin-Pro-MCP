@@ -70,3 +70,58 @@ def test_error_bars_refused_when_y_is_not_plotted(two_sheets):
     with pytest.raises(ValueError, match="is not plotted on Graph1"):
         graph.set_error_bars("Graph1", "Book1", "Later", y_col=2, err_col=3)
     assert not any("plotxy" in s for s in two_sheets.executed)
+
+
+@pytest.fixture
+def two_curves(fake_origin):
+    """Curves B and C; bars D (Y), then E (X), listed after both curves."""
+    columns = [FakeColumn("A", col_type=3), FakeColumn("B", col_type=0),
+               FakeColumn("C", col_type=0), FakeColumn("D", col_type=2),
+               FakeColumn("E", col_type=6)]
+    fake_origin.books = [FakeBook("Book1", sheets=[FakeSheet("Sheet1", columns=columns)])]
+    fake_origin.graphs = [FakeGraph(
+        "Graph1", plot_names=["Book1_B", "Book1_C", "Book1_D", "Book1_E"])]
+    return fake_origin
+
+
+def _owners():
+    return {p["name"]: (p["axis"], p["owner"])
+            for p in style_helpers.get_plot_info("Graph1") if p["is_error"]}
+
+
+def test_bars_without_a_note_belong_to_the_curve_before(two_curves):
+    assert _owners() == {"Book1_D": ("y", "Book1_C"), "Book1_E": ("x", "Book1_C")}
+
+
+def test_noted_owner_wins_unless_it_is_gone(two_curves, monkeypatch):
+    monkeypatch.setattr(style_helpers, "_read_bar_owners",
+                        lambda _g: {"Book1_D": "Book1_B", "Book1_E": "Book1_Z"})
+    assert _owners() == {"Book1_D": ("y", "Book1_B"), "Book1_E": ("x", "Book1_C")}
+
+
+def test_bars_are_measured_from_their_own_curve(two_curves, monkeypatch):
+    monkeypatch.setattr(style_helpers, "_read_bar_owners",
+                        lambda _g: {"Book1_D": "Book1_B", "Book1_E": "Book1_B"})
+    monkeypatch.setattr(two_curves, "GetWorksheet", lambda *_a: [(1, 10, 99, 2, 0.5)])
+    assert style_helpers.error_bar_ends("Graph1") == [8, 12]
+    assert style_helpers.error_bar_ends("Graph1", "x") == [0.5, 1.5]
+
+
+def test_note_bar_owner_keeps_the_other_notes(monkeypatch):
+    stored = {"_opm_bo$": ""}
+    tree = {"bars": "Book1_D=Book1_B"}
+
+    def execute(script):
+        if "_opm_bo$ = page.tree" in script:
+            stored["_opm_bo$"] = tree["bars"]
+        else:
+            tree["bars"] = stored["_opm_bo$"]
+        return True
+
+    monkeypatch.setattr(style_helpers, "execute_labtalk", execute)
+    monkeypatch.setattr(style_helpers, "set_lt_str",
+                        lambda n, v: stored.update({n: v}) or True)
+    monkeypatch.setattr(style_helpers, "get_lt_str", stored.get)
+    assert style_helpers.note_bar_owner("Graph1", "Book1_E@2", "Book1_C@2")
+    assert style_helpers._read_bar_owners("Graph1") == {
+        "Book1_D": "Book1_B", "Book1_E@2": "Book1_C@2"}

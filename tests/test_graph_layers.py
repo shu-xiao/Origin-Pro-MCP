@@ -431,7 +431,7 @@ def test_remove_plot_indexes_over_data_plots_skipping_errors(fake_origin):
     # Middle plot (position 1) is an error-bar plot, so data plots are B(0), D(2).
     infos = [
         {"name": "Book1_B", "is_error": False},
-        {"name": "Book1_C", "is_error": True},
+        {"name": "Book1_C", "is_error": True, "owner": "Book1_B"},
         {"name": "Book1_D", "is_error": False},
     ]
     with patch("origin_pro_mcp.tools.style_helpers.get_plot_info", return_value=infos):
@@ -447,9 +447,12 @@ def test_remove_plot_takes_its_error_bars_along(fake_origin):
     from fakes import FakeGraph
     from origin_pro_mcp.tools.graph import remove_plot
 
-    names = ["Book1_B", "Book1_C", "Book1_D", "Book1_E"]
+    # Bars added later are listed last: C belongs to B, E to D.
+    names = ["Book1_B", "Book1_D", "Book1_E", "Book1_C"]
+    owners = {"Book1_C": "Book1_B", "Book1_E": "Book1_D"}
     fake_origin.graphs = [FakeGraph("Graph1", plot_names=list(names))]
-    infos = [{"name": n, "is_error": n in ("Book1_C", "Book1_E")} for n in names]
+    infos = [{"name": n, "is_error": n in owners, "owner": owners.get(n, "")}
+             for n in names]
     with patch("origin_pro_mcp.tools.style_helpers.get_plot_info", return_value=infos):
         msg = remove_plot("Graph1", plot_index=1)
     assert "(Book1_B) and its error bars" in msg

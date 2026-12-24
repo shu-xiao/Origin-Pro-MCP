@@ -27,11 +27,13 @@ from ..labtalk_safe import (
     windows_path,
 )
 from .style_helpers import (
+    _legend_lines,
     acquire_graph_layer,
     find_plot_name,
     get_plot_info,
     graph_layer_execute,
     keep_legend_in_frame,
+    note_bar_owner,
     read_layer_value,
     read_legend_texts,
     rebuild_legend,
@@ -390,23 +392,22 @@ def remove_plot(graph_name: str, plot_index: int = 1) -> str:
     # Fresh, activated layer handle so this works on graphs loaded from a .opju,
     # not only in-session ones. Destroy() removes just this one DataPlot.
     legend_texts = read_legend_texts(safe_graph)
-    # Its error bars follow it in the list; alone they would float on the graph.
-    last = com_index
-    while last + 1 < len(infos) and infos[last + 1]["is_error"]:
-        last += 1
+    # Its error bars go too; alone they would float on the graph.
+    had_legend = bool(_legend_lines(safe_graph))
+    bars = [i for i, p in enumerate(infos) if p["is_error"] and p["owner"] == pname]
     gl = acquire_graph_layer(safe_graph)
     try:
-        for position in range(last, com_index - 1, -1):
+        for position in sorted([com_index, *bars], reverse=True):
             gl.DataPlots.Item(position).Destroy()
     except Exception as exc:  # noqa: BLE001 - surface any COM failure truthfully
         msg = f"Origin could not remove plot {plot_index} ({pname}) from {safe_graph}: {exc}"
         raise ValueError(msg) from exc
     survivors = [p["name"] for p in get_plot_info(safe_graph)]
-    if legend_texts:
+    if had_legend:  # else a line for the last plot number stays, as "%(3)"
         rebuild_legend(safe_graph, legend_texts)
     return (
         f"Removed data plot {plot_index} ({pname})"
-        f"{' and its error bars' if last > com_index else ''} from {safe_graph}. "
+        f"{' and its error bars' if bars else ''} from {safe_graph}. "
         f"Remaining plots: {survivors}"
     )
 
@@ -495,6 +496,8 @@ def set_error_bars(
     err_plot = find_plot_name(safe_graph, safe_book, safe_sheet, safe_err)
     set_ok = bool(err_plot) and bool(execute_labtalk(
         f"win -a {safe_graph}; set {err_plot} {flag} {y_plot};"))
+    if set_ok:
+        note_bar_owner(safe_graph, err_plot, y_plot)
     rebuild_legend(safe_graph, legend_texts)
     if legend_texts:
         keep_legend_in_frame(safe_graph)
@@ -753,6 +756,7 @@ def _rescale_axis_to_data(graph_name: str, axis: str, is_log: bool) -> bool:
 
     try:
         xs, ys = _collect_xy(graph_name)
+        xs = xs + error_bar_ends(graph_name, "x")
         ys = ys + error_bar_ends(graph_name)
         margin = edge_margin(graph_name)
     except Exception:

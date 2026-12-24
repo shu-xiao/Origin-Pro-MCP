@@ -16,6 +16,7 @@ from ..origin_connection import (
 # COM Column.Type designation codes (Origin 2020 type library)
 _COM_COLTYPE_Y_ERROR = 2
 _COM_COLTYPE_X = 3
+_COM_COLTYPE_X_ERROR = 6
 
 
 def _find_layer_com(o, safe_graph_name: str):
@@ -290,20 +291,56 @@ def settle_new_plots(graph_name: str, expected_min_plots: int, timeout_s: float 
         time.sleep(0.1)
 
 
+def _read_bar_owners(graph_name: str) -> dict:
+    """{error plot: its data plot} as noted by ``note_bar_owner``."""
+    set_lt_str("_opm_bo$", "")
+    if not execute_labtalk(f"win -a {graph_name}; _opm_bo$ = page.tree.opm.bars$;"):
+        return {}
+    pairs = (p.split("=") for p in str(get_lt_str("_opm_bo$") or "").split("|"))
+    return {p[0]: p[1] for p in pairs if len(p) == 2}
+
+
+def note_bar_owner(graph_name: str, err_plot: str, data_plot: str) -> bool:
+    """Write into the graph which data plot the bars ``err_plot`` belong to.
+
+    Origin lists bars attached later after all other plots, can't move them,
+    and has no way to read whose bars they are. The note is saved with the
+    project."""
+    owners = {**_read_bar_owners(graph_name), err_plot: data_plot}
+    text = "|".join(f"{err}={data}" for err, data in owners.items())
+    return set_lt_str("_opm_bo$", text) and bool(execute_labtalk(
+        f"win -a {graph_name}; page.tree.opm.bars$ = _opm_bo$;"))
+
+
 @read_sources_once()
 def get_plot_info(graph_name: str) -> list:
-    """[{"name", "is_error", "sheet"}] for each plot in Layer1, in plot order.
+    """[{"name", "is_error", "sheet", "axis", "owner"}] for each plot in Layer1,
+    in plot order.
 
     Error-bar plots appear in DataPlots like normal plots; they are
-    recognized by their source column's Y-Error designation (set by
-    create_graph/add_plot_to_graph when y_error_col is used).
+    recognized by their source column's Y- or X-Error designation. ``axis`` is
+    "y" or "x" for them and ``owner`` the name of their data plot: the noted one
+    (see ``note_bar_owner``), else the data plot before them, which is where
+    create_graph/add_plot_to_graph with y_error_col put them.
     """
     infos = []
     for number, pname in enumerate(get_plot_names(graph_name), 1):
         sheet = _plot_sheet(graph_name, number)
         col = find_plot_column(pname, sheet)
-        is_error = col is not None and col.Type == _COM_COLTYPE_Y_ERROR
-        infos.append({"name": pname, "is_error": is_error, "sheet": sheet})
+        axis = {_COM_COLTYPE_Y_ERROR: "y", _COM_COLTYPE_X_ERROR: "x"}.get(
+            col.Type if col is not None else None, "")
+        infos.append({"name": pname, "is_error": bool(axis), "sheet": sheet,
+                      "axis": axis, "owner": ""})
+    if any(p["is_error"] for p in infos):
+        noted = _read_bar_owners(graph_name)
+        data_names, previous = {p["name"] for p in infos if not p["is_error"]}, ""
+        for info in infos:
+            if not info["is_error"]:
+                previous = info["name"]
+            elif noted.get(info["name"]) in data_names:
+                info["owner"] = noted[info["name"]]
+            else:
+                info["owner"] = previous
     return infos
 
 
@@ -644,19 +681,23 @@ _EDGE_MARGIN = 0.04
 
 
 @read_sources_once()
-def _error_bars(graph_name: str) -> list:
-    """(x or None, low, high) of every Y error bar. An error plot follows the
-    data plot it belongs to. Best-effort, like ``_collect_xy``."""
+def _error_bars(graph_name: str, axis: str = "y") -> list:
+    """(x or None, low, high) of every Y error bar, or (y, low, high) of every
+    X error bar. Best-effort, like ``_collect_xy``."""
     o = get_origin()
-    bars, y_source = [], None
-    for info in get_plot_info(graph_name):
+    bars, sources = [], {}
+    infos = get_plot_info(graph_name)
+    for info in sorted(infos, key=lambda p: p["is_error"]):  # data plots first
         book, _, short = info["name"].rpartition("_")
         found = (_find_source_column(o, book, short, info.get("sheet", ""))
                  if book else None)
         source = (f"[{book}]{found[0]}", found[1], found[2]) if found else None
         if not info["is_error"]:
-            y_source = source
+            sources[info["name"]] = source
             continue
+        if info.get("axis", "y") != axis:
+            continue
+        y_source = sources.get(info.get("owner"))
         if source is None or y_source is None or source[0] != y_source[0]:
             continue
         target, err_idx = source[:2]
@@ -668,17 +709,18 @@ def _error_bars(graph_name: str) -> list:
             if max(err_idx, y_idx) >= len(row):
                 continue
             y, err = _cell_number(row[y_idx]), _cell_number(row[err_idx])
-            if y is not None and err is not None:
-                x = None
-                if x_idx is not None and x_idx < len(row):
-                    x = _cell_number(row[x_idx])
-                bars.append((x, y - abs(err), y + abs(err)))
+            x = None
+            if x_idx is not None and x_idx < len(row):
+                x = _cell_number(row[x_idx])
+            across, along = (x, y) if axis == "y" else (y, x)
+            if along is not None and err is not None:
+                bars.append((across, along - abs(err), along + abs(err)))
     return bars
 
 
-def error_bar_ends(graph_name: str) -> list:
-    """Y values at both ends of every Y error bar."""
-    return [end for _x, low, high in _error_bars(graph_name) for end in (low, high)]
+def error_bar_ends(graph_name: str, axis: str = "y") -> list:
+    """Values at both ends of every error bar along ``axis``."""
+    return [end for _at, low, high in _error_bars(graph_name, axis) for end in (low, high)]
 
 
 def edge_margin(graph_name: str) -> float:
@@ -738,7 +780,7 @@ def choose_legend_corner_overlap(
     points = [(x, y) for x, y in zip(xs, ys) if x is not None]
     if not points:
         return fallback, 0
-    bars = _error_bars(graph_name)
+    bars, x_bars = _error_bars(graph_name), _error_bars(graph_name, "x")
     corners = ["top-right", "top-left", "bottom-right", "bottom-left"]
     counts = {}
     for corner in corners:
@@ -748,6 +790,9 @@ def choose_legend_corner_overlap(
         ) + sum(
             1 for x, low, high in bars
             if x is not None and rx0 <= x <= rx1 and low <= ry1 and high >= ry0
+        ) + sum(
+            1 for y, low, high in x_bars
+            if y is not None and ry0 <= y <= ry1 and low <= rx1 and high >= rx0
         )
     fewest = min(counts.values())
     order = ([preferred] if preferred else []) + corners
@@ -923,6 +968,8 @@ def _place_legend_above(graph_name: str) -> bool:
     legend_w, legend_h = vals["legend_w"], vals["legend_h"]
     if page_h <= 0:
         return False
+    # Else a graph without a title gives the value of the graph read before.
+    execute_labtalk("__mcp_title_h = 0; __mcp_title_top = 0;")
     title = _read_numbers({"title_top": "title.top", "title_h": "title.height"})
     # Without a title Origin fails or gives 0 or its missing value (-1.23e-300).
     title_h = title["title_h"] if title and title["title_h"] > 1 else 0.0
