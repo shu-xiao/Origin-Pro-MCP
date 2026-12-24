@@ -463,7 +463,7 @@ class Session:
                  "Its project had never been saved from this session, so a tool "
                  "that needs Origin starts with an empty project.")
         self._release_notice = (
-            "[origin-mcp] This session's Origin was closed since the last call, "
+            "This session's Origin was closed since the last call, "
             f"by the user or, if its project was empty, by itself. {state}")
 
     def _reconnect_released(self) -> None:

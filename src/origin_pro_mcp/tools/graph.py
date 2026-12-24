@@ -350,7 +350,7 @@ def remove_plot(graph_name: str, plot_index: int = 1) -> str:
     """Remove a single data plot from a graph's first layer.
 
     Use this to delete a stray/duplicate/dead-guide curve without touching the
-    others. Removes ONLY the plot at `plot_index` via the COM DataPlot's
+    others. Its error bars go with it. Removes ONLY the plot at `plot_index` via the COM DataPlot's
     `Destroy()` — so when the SAME dataset is plotted more than once, only the
     indexed copy goes (the LabTalk `layer -e <dataset>` route removed EVERY plot
     of that dataset, since it addresses by dataset NAME, not by plot; verified).
@@ -390,9 +390,14 @@ def remove_plot(graph_name: str, plot_index: int = 1) -> str:
     # Fresh, activated layer handle so this works on graphs loaded from a .opju,
     # not only in-session ones. Destroy() removes just this one DataPlot.
     legend_texts = read_legend_texts(safe_graph)
+    # Its error bars follow it in the list; alone they would float on the graph.
+    last = com_index
+    while last + 1 < len(infos) and infos[last + 1]["is_error"]:
+        last += 1
     gl = acquire_graph_layer(safe_graph)
     try:
-        gl.DataPlots.Item(com_index).Destroy()
+        for position in range(last, com_index - 1, -1):
+            gl.DataPlots.Item(position).Destroy()
     except Exception as exc:  # noqa: BLE001 - surface any COM failure truthfully
         msg = f"Origin could not remove plot {plot_index} ({pname}) from {safe_graph}: {exc}"
         raise ValueError(msg) from exc
@@ -400,7 +405,8 @@ def remove_plot(graph_name: str, plot_index: int = 1) -> str:
     if legend_texts:
         rebuild_legend(safe_graph, legend_texts)
     return (
-        f"Removed data plot {plot_index} ({pname}) from {safe_graph}. "
+        f"Removed data plot {plot_index} ({pname})"
+        f"{' and its error bars' if last > com_index else ''} from {safe_graph}. "
         f"Remaining plots: {survivors}"
     )
 

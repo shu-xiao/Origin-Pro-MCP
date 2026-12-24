@@ -832,6 +832,7 @@ def test_legend_that_grew_below_the_frame_is_placed_again(monkeypatch, center, m
     monkeypatch.setattr(style_helpers, "_read_legend_geometry", lambda g: {
         "x_from": 0.0, "x_to": 5.0, "y_from": 0.0, "y_to": 19.0,
         "dx": 1.0, "dy": 2.0, "cx": center[0], "cy": center[1]})
+    monkeypatch.setattr(style_helpers, "_legend_is_above", lambda g: False)
     placed = []
     monkeypatch.setattr(style_helpers, "place_legend_avoiding_data", placed.append)
     style_helpers.keep_legend_in_frame("Graph1")

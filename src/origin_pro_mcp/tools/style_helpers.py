@@ -554,7 +554,11 @@ def _place_legend(graph_name: str, position: str) -> None:
 
 def keep_legend_in_frame(graph_name: str) -> None:
     """Place the legend anew if its box now reaches below the X axis, as it does
-    when new lines are added at the bottom. One beside the plot stays."""
+    when new lines are added at the bottom. One beside the plot stays; one above
+    it gets a higher strip."""
+    if _legend_is_above(graph_name):
+        _place_legend_above(graph_name)
+        return
     values = _read_legend_geometry(graph_name)
     if (values is not None and values["x_from"] <= values["cx"] <= values["x_to"]
             and values["cy"] - values["dy"] / 2 < values["y_from"]):
@@ -774,6 +778,7 @@ def _read_page_layout(graph_name: str):
         "layer_h": "layer.height",
         "legend_w": "legend.width",
         "legend_h": "legend.height",
+        "legend_top": "legend.top",
     }
     vals = {}
     for key, expr in reads.items():
@@ -808,6 +813,8 @@ def set_graph_title(graph_name: str, title: str) -> None:
     if not (execute_labtalk(place) and execute_labtalk(place)):
         msg = "The graph title was set, but could not be placed above the plot."
         raise ValueError(msg)
+    if _legend_is_above(graph_name):  # make room for both
+        _place_legend_above(graph_name)
 
 
 _OUTSIDE_RIGHT_EDGE_PCT = 66.0  # plot-box right edge after shrinking, % of page
@@ -895,17 +902,64 @@ def _place_legend_outside(graph_name: str) -> bool:
     return True
 
 
+def _legend_is_above(graph_name: str) -> bool:
+    """True when the legend's top edge is above the plot frame."""
+    vals = _read_page_layout(graph_name)
+    return vals is not None and vals["legend_h"] > 0 and (
+        vals["legend_top"] < (vals["layer_top"] - 1.0) / 100.0 * vals["page_h"])
+
+
+def _place_legend_above(graph_name: str) -> bool:
+    """Lower the top of the plot and put the legend in the freed strip above it,
+    under the graph title if there is one.
+
+    For a legend too wide for the strip on the right. The bottom of the plot
+    stays where it is, so repeated calls give the same layout. Returns False if
+    the legend does not fit there either."""
+    vals = _read_page_layout(graph_name)
+    if vals is None:
+        return False
+    page_w, page_h = vals["page_w"], vals["page_h"]
+    legend_w, legend_h = vals["legend_w"], vals["legend_h"]
+    if page_h <= 0:
+        return False
+    title = _read_numbers({"title_top": "title.top", "title_h": "title.height"})
+    # Without a title Origin fails or gives 0 or its missing value (-1.23e-300).
+    title_h = title["title_h"] if title and title["title_h"] > 1 else 0.0
+    if title_h and title["title_top"] >= vals["layer_top"] / 100.0 * page_h:
+        title_h = 0.0  # placed somewhere else on purpose
+    title_room = title_h / page_h * 100.0 + 1.0 if title_h else 0.0
+    top_pct = max(vals["layer_top"], legend_h / page_h * 100.0 + title_room + 4.0)
+    new_h = vals["layer_top"] + vals["layer_h"] - top_pct
+    if new_h < 35.0 or legend_w > 0.98 * page_w:
+        return False
+    execute_labtalk(f"win -a {graph_name}; layer.top = {top_pct}; layer.height = {new_h};")
+    left = (vals["layer_left"] + vals["layer_w"] / 2.0) / 100.0 * page_w - legend_w / 2.0
+    left = max(0.01 * page_w, min(left, 0.99 * page_w - legend_w))
+    top = (top_pct - 2.0) / 100.0 * page_h - legend_h
+    # The first assignment clamps inside the frame; the second escapes it.
+    execute_labtalk(f"legend.attach = 1; legend.left = {left}; legend.top = {top};")
+    execute_labtalk(f"legend.left = {left}; legend.top = {top};")
+    if title_h:
+        title_top = top - title_h - 0.01 * page_h
+        execute_labtalk(f"title.top = {title_top};")
+        execute_labtalk(f"title.top = {title_top};")
+    return True
+
+
 def place_legend_avoiding_data(graph_name: str, preferred: str | None = None) -> str:
     """Place the legend so it never covers data.
 
     Prefers the emptiest inside corner; when every corner still overlaps data,
     falls back to placing the legend OUTSIDE the frame on the right (shrinking
-    the plot to make room). Returns the placement used ("top-right", …, or
-    "outside-right").
+    the plot to make room), or above it when the legend is too wide for that.
+    Returns the placement used ("top-right", …, "outside-right" or "outside-top").
     """
     safe_graph_name = labtalk_name(graph_name, "graph_name")
     corner, overlap = choose_legend_corner_overlap(safe_graph_name, preferred)
     if overlap > 0 and _place_legend_outside(safe_graph_name):
         return "outside-right"
+    if overlap > 0 and _place_legend_above(safe_graph_name):
+        return "outside-top"
     _place_legend(safe_graph_name, corner)
     return corner

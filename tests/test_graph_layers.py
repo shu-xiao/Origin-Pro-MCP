@@ -441,6 +441,21 @@ def test_remove_plot_indexes_over_data_plots_skipping_errors(fake_origin):
     assert fake_origin.graphs[0].plot_names == ["Book1_B", "Book1_C"]
 
 
+def test_remove_plot_takes_its_error_bars_along(fake_origin):
+    from unittest.mock import patch
+
+    from fakes import FakeGraph
+    from origin_pro_mcp.tools.graph import remove_plot
+
+    names = ["Book1_B", "Book1_C", "Book1_D", "Book1_E"]
+    fake_origin.graphs = [FakeGraph("Graph1", plot_names=list(names))]
+    infos = [{"name": n, "is_error": n in ("Book1_C", "Book1_E")} for n in names]
+    with patch("origin_pro_mcp.tools.style_helpers.get_plot_info", return_value=infos):
+        msg = remove_plot("Graph1", plot_index=1)
+    assert "(Book1_B) and its error bars" in msg
+    assert fake_origin.graphs[0].plot_names == ["Book1_D", "Book1_E"]
+
+
 def test_remove_plot_out_of_range(fake_origin):
     from origin_pro_mcp.tools.graph import remove_plot
 

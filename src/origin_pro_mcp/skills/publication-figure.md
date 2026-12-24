@@ -30,7 +30,7 @@ If unspecified, use a manuscript default: line+symbol for ordered data, scatter 
 - Print sizes (`apply_publication_style` defaults): 3.0 pt data lines, size-14 symbols, 2.5 pt error-bar lines with caps matched to the symbol size.
 - **Axis range is tight to the data**: lines touch the frame, and if the data starts at 0, the axis starts at 0. With symbols or error bars, leave a margin of 4% at each end and include the error bars, so nothing is cut off. Do not crop important outliers.
 - **4–6 major ticks per axis**, sparse minor ticks. `apply_publication_style` enforces both axis rules; keep to them when you set ranges by hand.
-- **The legend must never overlap the data.** `apply_publication_style`, `set_legend`, and the fit-curve path place it in the emptiest corner; `legend_position` is only a preference. If every corner covers data, the legend moves outside the frame on the right and the plot shrinks (reported as `outside-right`); nothing more is needed.
+- **The legend must never overlap the data.** `apply_publication_style`, `set_legend`, and the fit-curve path place it in the emptiest corner; `legend_position` is only a preference. If every corner covers data, the legend moves outside the frame on the right and the plot shrinks (reported as `outside-right`), or above the plot if it is too wide for that (`outside-top`); nothing more is needed.
 - Legends: borderless, bold entries (the style tools do this), and only when direct labels do not fit or the series count requires one.
 - **Delete rejected graphs** with `delete_graph`; discarded graphs make the project heavy and slow.
 - Not scriptable in Origin 2020: hatch fill patterns and transparency. Use solid opaque colors, or add them in PPT/Illustrator.
