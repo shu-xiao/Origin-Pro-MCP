@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "origin-pro-mcp"
-version = "0.3.1"
+version = "0.4.0"
 description = "MCP server for controlling OriginLab Origin Pro via COM automation"
 readme = "README.md"
 license = "MIT"
@@ -31,9 +31,9 @@ origin-pro-cli = "origin_pro_mcp.cli:main"
 origin-pro-connect = "origin_pro_mcp.connect:main"
 
 [project.urls]
-Homepage = "https://github.com/youngminsw/Origin-Pro-MCP"
-Repository = "https://github.com/youngminsw/Origin-Pro-MCP"
-Issues = "https://github.com/youngminsw/Origin-Pro-MCP/issues"
+Homepage = "https://github.com/shu-xiao/Origin-Pro-MCP"
+Issues = "https://github.com/shu-xiao/Origin-Pro-MCP/issues"
+Upstream = "https://github.com/youngminsw/Origin-Pro-MCP"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/origin_pro_mcp"]

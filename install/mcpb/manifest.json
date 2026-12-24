@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "origin-pro",
   "display_name": "Origin Pro",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Control OriginLab Origin/OriginPro on this Windows PC: worksheets, graphs, styling, fitting and export.",
   "author": {
     "name": "shu-xiao",
@@ -24,9 +24,20 @@
         "run",
         "--quiet",
         "--from",
-        "https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip",
+        "https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip",
         "origin-pro-mcp"
-      ]
+      ],
+      "env": {
+        "ORIGIN_PRO_MCP_ALLOWED_ROOTS": "${user_config.output_folder}"
+      }
+    }
+  },
+  "user_config": {
+    "output_folder": {
+      "type": "directory",
+      "title": "Output folder",
+      "description": "The save and export tools can write only here. Choose the folder of your existing projects if Claude should save those.",
+      "required": true
     }
   },
   "compatibility": {

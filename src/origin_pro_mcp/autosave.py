@@ -76,7 +76,7 @@ def _falsey_env(raw: Optional[str]) -> bool:
 class AutosavePolicy:
     """Env-driven autosave configuration.
 
-    ``ORIGIN_PRO_MCP_AUTOSAVE``           opt-out (default ON) — set off/false/no/0 to disable.
+    ``ORIGIN_PRO_MCP_AUTOSAVE``           opt-in (default OFF) — set on/true/yes/1 to enable.
     ``ORIGIN_PRO_MCP_AUTOSAVE_REQUIRED``  default ON — when a required in-place
                                           save fails, surface an error instead of
                                           silently proceeding with the destructive op.
@@ -92,10 +92,8 @@ class AutosavePolicy:
     @classmethod
     def from_env(cls, environ: Optional[dict] = None) -> "AutosavePolicy":
         env = environ if environ is not None else os.environ
-        # Opt-OUT: enabled unless explicitly set to an off value (unset -> ON).
-        raw = env.get("ORIGIN_PRO_MCP_AUTOSAVE")
-        enabled = not (raw is not None
-                       and raw.strip().lower() in ("off", "false", "no", "0"))
+        # Opt-IN: saving over the user's file is theirs to ask for (unset -> OFF).
+        enabled = not _falsey_env(env.get("ORIGIN_PRO_MCP_AUTOSAVE"))
         # REQUIRED defaults ON (unset -> required); explicit off/false/no/0 clears it.
         req_raw = env.get("ORIGIN_PRO_MCP_AUTOSAVE_REQUIRED")
         required = True if req_raw is None else not _falsey_env(req_raw)

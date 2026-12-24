@@ -16,9 +16,11 @@ where uvx >nul 2>nul
 if errorlevel 1 goto failed
 :download
 echo Downloading Origin Pro MCP. The first time can take a few minutes...
-uvx --refresh --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-cli list >nul
+uvx --refresh --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-cli list >nul
 if errorlevel 1 goto failed
-uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-connect antigravity
+uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-connect folder
+if errorlevel 1 goto failed
+uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-connect antigravity
 if errorlevel 1 goto failed
 echo.
 echo Done. Quit Google Antigravity completely and open it again.
