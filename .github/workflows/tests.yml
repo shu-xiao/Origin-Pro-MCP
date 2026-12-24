@@ -2,7 +2,7 @@ name: tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -35,3 +35,24 @@ jobs:
       # GitHub's runners have no Origin. The Windows ones do have pywin32, so
       # conftest.py would not skip the live tests there: deselect them here.
       - run: python -m pytest -m "not requires_origin" -ra --durations=10
+
+  # main holds released versions only. The install files name the tag, so it is
+  # made as soon as a new version reaches main.
+  release:
+    needs: unit
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          tag="v$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" --silent 2>/dev/null; then
+            echo "$tag is already released."
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --generate-notes
+          fi

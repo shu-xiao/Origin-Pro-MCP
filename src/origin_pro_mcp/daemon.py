@@ -3197,11 +3197,11 @@ def main(argv: Optional[list] = None) -> int:
             dispatch_kill_grace = float(_kg_env)
         except ValueError:
             dispatch_kill_grace = DISPATCH_KILL_GRACE_DEFAULT
-    # Autosave. DEFAULT-ON (opt-out): saves the project IN PLACE (its own file,
+    # Autosave. DEFAULT-OFF (opt-in): saves the project IN PLACE (its own file,
     # same name), never a differently-named copy, guarded so an empty/blanked
     # project can't overwrite a real file (N5). Preflight saves before a
     # destructive op; the interval below also saves healthy sessions periodically.
-    # Set ORIGIN_PRO_MCP_AUTOSAVE=off to disable entirely.
+    # Set ORIGIN_PRO_MCP_AUTOSAVE=on to enable both.
     autosave_policy = AutosavePolicy.from_env()
     if not autosave_policy.enabled:
         autosave_policy = None

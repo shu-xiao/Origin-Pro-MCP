@@ -34,10 +34,16 @@ MCP 是什麼？它是一種共通標準，讓 AI 程式可以使用其他軟體
 打開**新的**命令提示字元，貼上這行，按 Enter：
 
 ```bat
-uvx --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-cli list
+uvx --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-cli list
 ```
 
 第一次可能要等幾分鐘。看到 `Available tools` 和一長串清單就成功了。先做這一步，AI 程式第一次啟動時才不會因為下載太久而逾時。
+
+接著選擇 AI 可以儲存 Origin 檔案的資料夾。沒做這一步，存檔和匯出工具可以寫入任何位置：
+
+```bat
+uvx --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-connect folder
+```
 
 ## 步驟 3：連接你的 AI 程式
 
@@ -79,7 +85,7 @@ uvx --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zi
          "args": [
            "--quiet",
            "--from",
-           "https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip",
+           "https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip",
            "origin-pro-mcp"
          ]
        }
@@ -98,25 +104,25 @@ uvx --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zi
 [Claude Code](https://code.claude.com/docs/en/mcp-quickstart)：
 
 ```bat
-claude mcp add --scope user origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+claude mcp add --scope user origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-mcp
 ```
 
 [Codex CLI](https://learn.chatgpt.com/docs/extend/mcp)：
 
 ```bat
-codex mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+codex mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-mcp
 ```
 
 [Gemini CLI](https://www.geminicli.com/docs/tools/mcp-server)：
 
 ```bat
-gemini mcp add --scope user origin-pro uvx -- --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+gemini mcp add --scope user origin-pro uvx -- --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-mcp
 ```
 
 [OpenCode](https://opencode.ai/docs/mcp-servers/)（第 2 版請在 `--` 前面加上 `--global`，才能在每個專案使用）：
 
 ```bat
-opencode mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+opencode mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-mcp
 ```
 
 Gemini CLI 從 2026 年 6 月 18 日起[不再支援](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)個人 Google 帳號（免費、AI Pro、AI Ultra），請改用 Antigravity。公司授權或付費 API 金鑰仍可使用。
@@ -136,7 +142,7 @@ Gemini CLI 從 2026 年 6 月 18 日起[不再支援](https://developers.googleb
 名稱填 `origin-pro`，指令填：
 
 ```text
-uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-mcp
 ```
 
 如果表單分成好幾格，指令（command）填 `uvx`，後面每一段各是一個參數（argument）。存檔後重新啟動程式或擴充功能。
@@ -164,9 +170,9 @@ tool_timeout_sec = 300
 只要支援**本機（stdio）MCP 伺服器**的程式，應該都能用。在設定裡找「MCP」，填入：
 
 - **指令（command）：** `uvx`
-- **參數（arguments）：** `--quiet`、`--from`、`https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip`、`origin-pro-mcp`
+- **參數（arguments）：** `--quiet`、`--from`、`https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip`、`origin-pro-mcp`
 
-**Kiro** 有安裝按鈕，請先做完步驟 1 和步驟 2：[![安裝到 Kiro](https://img.shields.io/badge/安裝到_Kiro-7C3AED?style=for-the-badge)](https://kiro.dev/launch/mcp/add?name=origin-pro&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--quiet%22%2C%22--from%22%2C%22https%3A%2F%2Fgithub.com%2Fshu-xiao%2FOrigin-Pro-MCP%2Farchive%2Frefs%2Fheads%2Fmain.zip%22%2C%22origin-pro-mcp%22%5D%7D)
+**Kiro** 有安裝按鈕，請先做完步驟 1 和步驟 2：[![安裝到 Kiro](https://img.shields.io/badge/安裝到_Kiro-7C3AED?style=for-the-badge)](https://kiro.dev/launch/mcp/add?name=origin-pro&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--quiet%22%2C%22--from%22%2C%22https%3A%2F%2Fgithub.com%2Fshu-xiao%2FOrigin-Pro-MCP%2Farchive%2Frefs%2Ftags%2Fv0.4.0.zip%22%2C%22origin-pro-mcp%22%5D%7D)
 
 ### 網頁版和手機版
 
@@ -187,7 +193,7 @@ tool_timeout_sec = 300
 - 「把這張圖改成論文格式，座標軸標題是 Temperature (K) 和 Absorbance (a.u.)。」
 - 「把所有圖匯出成 PDF，放到 `C:\Users\me\figures`。」
 
-**重要的專案請先備份。** AI 可以修改和儲存檔案。預設情況下，這個伺服器每 5 分鐘，以及在有風險的操作之前，還會自動把開啟中的專案存回原檔。想限制可以寫入的資料夾，或關掉自動存檔，請看[常用設定](#常用設定)。
+**重要的專案請先備份。** AI 可以修改和儲存檔案。想限制可以寫入的資料夾，或打開自動存檔，請看[常用設定](#常用設定)。
 
 ## 常見問題
 
@@ -205,11 +211,10 @@ tool_timeout_sec = 300
 
 ## 更新或移除
 
-**更新。** Claude 外掛在打開 Sync automatically 時會自動更新。其他安裝方式請在命令提示字元執行：
+**更新。** Claude 外掛在打開 Sync automatically 時，會自動更新到每個正式版。其他安裝方式會一直使用設定裡寫的版本（網址中的 `v…`），直到你更改：
 
-```bat
-uvx --refresh --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-cli list
-```
+- **Claude Desktop 擴充功能、安裝檔和按鈕：** 到 [README](../README.zh-TW.md) 重新下載檔案，或再按一次按鈕。安裝檔會幫你更新 Codex 和 Antigravity 設定裡的網址。
+- **自己輸入或貼上的設定：** 把網址換成這一頁上的網址。用 `claude mcp add` 這類指令安裝的，請先移除舊的 `origin-pro`。
 
 然後重新開機；或關掉所有用到它的 AI 程式，等 10 分鐘，讓舊版停止執行。
 
@@ -233,7 +238,7 @@ uvx --refresh --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/hea
 - **檔案占用提醒**：開檔時如果檔案被別的程式鎖住（包括你自己開的 Origin 視窗），會警告是哪個程式。請關掉那個視窗再重新載入，或另存新檔。存檔失敗時也會說明原因。
 - **可以限制寫入的資料夾**（`ORIGIN_PRO_MCP_ALLOWED_ROOTS`）。
 
-PyPI 上的 `origin-pro-mcp` 是**原版**，不包含這些修改。
+這個版本從 `0.4.0` 起使用自己的版本號，和原版無關。PyPI 上的 `origin-pro-mcp` 是**原版**，不包含這些修改。
 
 ## 常用設定
 
@@ -242,7 +247,7 @@ PyPI 上的 `origin-pro-mcp` 是**原版**，不包含這些修改。
 ```json
 {
   "ORIGIN_PRO_MCP_ALLOWED_ROOTS": "C:\\Users\\YOU\\Documents\\Origin",
-  "ORIGIN_PRO_MCP_AUTOSAVE": "off"
+  "ORIGIN_PRO_MCP_AUTOSAVE": "on"
 }
 ```
 
@@ -251,8 +256,8 @@ PyPI 上的 `origin-pro-mcp` 是**原版**，不包含這些修改。
 | 設定 | 預設 | 作用 |
 | :--- | :--- | :--- |
 | `ORIGIN_PRO_MCP_ALLOWED_ROOTS` | 不限制 | 存檔和匯出工具只能寫入這些資料夾，多個資料夾用 `;` 隔開。`run_labtalk` 直接執行的指令不受限制 |
-| `ORIGIN_PRO_MCP_AUTOSAVE` | `on` | 自動把專案存回原檔；`off` 為全部關閉 |
-| `ORIGIN_PRO_MCP_AUTOSAVE_INTERVAL` | `300` | 每隔幾秒自動存檔一次；`off` 只關掉定時存檔 |
+| `ORIGIN_PRO_MCP_AUTOSAVE` | `off` | 設成 `on` 會定時，並在有風險的操作之前，自動把專案存回原檔 |
+| `ORIGIN_PRO_MCP_AUTOSAVE_INTERVAL` | `300` | 自動存檔打開時，每隔幾秒存一次；`off` 只關掉定時存檔 |
 | `ORIGIN_PRO_MCP_VISIBLE` | `1` | `0` 會隱藏 Origin 視窗 |
 | `ORIGIN_PRO_MCP_IDLE_RELEASE` | `120` | 閒置幾秒後放開 Origin，讓你可以按 X 關掉視窗 |
 | `ORIGIN_PRO_MCP_ATTACH` | `off` | `1` 會直接使用你已經打開的 Origin，而不是另開一個 |

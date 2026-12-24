@@ -11,7 +11,8 @@ import pytest
 from origin_pro_mcp import connect
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = "https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip"
+VERSION = re.search(r'(?m)^version = "(.+)"', (ROOT / "pyproject.toml").read_text())[1]
+SOURCE = f"https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v{VERSION}.zip"
 ARGS = ["--quiet", "--from", SOURCE, "origin-pro-mcp"]
 APPS = ("codex", "antigravity")
 
@@ -48,9 +49,14 @@ def test_claude_desktop_bundle_matches_its_source():
                   for n in bundle.namelist() if not n.endswith("/")}
     source = {p.relative_to(folder).as_posix(): p.read_text(encoding="utf-8")
               for p in folder.rglob("*") if p.is_file()}
-    assert packed == source, "rebuild it: npx @anthropic-ai/mcpb pack install/mcpb install/origin-pro.mcpb"
-    server = json.loads(source["manifest.json"])["server"]
-    assert server["mcp_config"] == {"command": "uv", "args": ["tool", "run", *ARGS]}
+    assert packed == source, "rebuild it: python install/set_version.py <version>"
+    manifest = json.loads(source["manifest.json"])
+    assert manifest["version"] == VERSION
+    assert manifest["server"]["mcp_config"] == {
+        "command": "uv", "args": ["tool", "run", *ARGS],
+        "env": {"ORIGIN_PRO_MCP_ALLOWED_ROOTS": "${user_config.output_folder}"}}
+    # Without a value the write limit would be off.
+    assert manifest["user_config"]["output_folder"]["required"] is True
     assert SOURCE in source["pyproject.toml"]
 
 
@@ -66,7 +72,15 @@ def test_setup_script_is_ascii_with_windows_line_endings(name):
     assert raw.count(b"\n") == raw.count(b"\r\n") > 0
     assert SOURCE in text
     app = name.partition("-")[2]
-    assert ("origin-pro-connect " + app in text) == bool(app)
+    assert re.findall(r"origin-pro-connect (\S+)", text) == ["folder", *filter(None, [app])]
     with zipfile.ZipFile(ROOT / "install" / f"{name}.zip") as archive:
         assert archive.namelist() == [f"{name}.cmd"]
         assert archive.read(f"{name}.cmd") == raw, "put the new script in its zip"
+
+
+@pytest.mark.parametrize("name", ["README.md", "README.zh-TW.md", "docs/GUIDE.md",
+                                  "docs/GUIDE.zh-TW.md"])
+def test_docs_install_the_released_version(name):
+    text = (ROOT / name).read_text(encoding="utf-8")
+    links = re.findall(r"https://github\.com/shu-xiao/Origin-Pro-MCP/archive/\S+?\.zip", text)
+    assert set(links) <= {SOURCE}

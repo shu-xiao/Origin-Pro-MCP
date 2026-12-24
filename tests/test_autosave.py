@@ -13,10 +13,12 @@ from origin_pro_mcp.autosave import (
 
 # --- policy env parsing ---------------------------------------------------- #
 
-def test_policy_defaults_enabled_and_required():
+def test_policy_is_off_until_asked_for():
     p = AutosavePolicy.from_env({})
-    assert p.enabled is True
+    assert p.enabled is False
     assert p.required is True
+    for on in ("on", "true", "yes", "1"):
+        assert AutosavePolicy.from_env({"ORIGIN_PRO_MCP_AUTOSAVE": on}).enabled is True
 
 
 def test_policy_opt_out():

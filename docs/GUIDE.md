@@ -34,10 +34,16 @@ No `winget` on your computer? Use the [other install methods](https://docs.astra
 Open a **new** Command Prompt, paste this line, and press Enter:
 
 ```bat
-uvx --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-cli list
+uvx --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-cli list
 ```
 
 The first run may take a few minutes. It worked if you see `Available tools` followed by a long list. Doing this now also keeps your AI app from timing out on its first start.
+
+Then choose the folder the AI may save Origin files in. Without this step, the save and export tools can write anywhere:
+
+```bat
+uvx --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-connect folder
+```
 
 ## Step 3: Connect your AI app
 
@@ -79,7 +85,7 @@ These steps follow each app's documentation as of December 2026. Menus change, s
          "args": [
            "--quiet",
            "--from",
-           "https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip",
+           "https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip",
            "origin-pro-mcp"
          ]
        }
@@ -98,25 +104,25 @@ Open **Command Prompt** (not PowerShell, which can drop the `--` in these comman
 [Claude Code](https://code.claude.com/docs/en/mcp-quickstart):
 
 ```bat
-claude mcp add --scope user origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+claude mcp add --scope user origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-mcp
 ```
 
 [Codex CLI](https://learn.chatgpt.com/docs/extend/mcp):
 
 ```bat
-codex mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+codex mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-mcp
 ```
 
 [Gemini CLI](https://www.geminicli.com/docs/tools/mcp-server):
 
 ```bat
-gemini mcp add --scope user origin-pro uvx -- --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+gemini mcp add --scope user origin-pro uvx -- --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-mcp
 ```
 
 [OpenCode](https://opencode.ai/docs/mcp-servers/) (in version 2, add `--global` before `--` to use it in every project):
 
 ```bat
-opencode mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+opencode mcp add origin-pro -- uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-mcp
 ```
 
 Since June 18, 2026, Gemini CLI [no longer serves](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/) personal Google accounts (free, AI Pro, and AI Ultra); use Antigravity instead. It still works with a company license or a paid API key.
@@ -136,7 +142,7 @@ Open the form:
 Enter `origin-pro` as the name and this as the command:
 
 ```text
-uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp
+uvx --quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-mcp
 ```
 
 If the form has separate boxes, the command is `uvx` and each remaining part is one argument. Save, then restart the app or extension.
@@ -164,9 +170,9 @@ A plugin is saved to your Claude account, so it follows you to other Windows com
 Any app that supports **local (stdio) MCP servers** should work. Look for "MCP" in its settings and enter:
 
 - **Command:** `uvx`
-- **Arguments:** `--quiet`, `--from`, `https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip`, `origin-pro-mcp`
+- **Arguments:** `--quiet`, `--from`, `https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip`, `origin-pro-mcp`
 
-**Kiro** has an install button. Do Step 1 and Step 2 first: [![Install in Kiro](https://img.shields.io/badge/Install_in_Kiro-7C3AED?style=for-the-badge)](https://kiro.dev/launch/mcp/add?name=origin-pro&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--quiet%22%2C%22--from%22%2C%22https%3A%2F%2Fgithub.com%2Fshu-xiao%2FOrigin-Pro-MCP%2Farchive%2Frefs%2Fheads%2Fmain.zip%22%2C%22origin-pro-mcp%22%5D%7D)
+**Kiro** has an install button. Do Step 1 and Step 2 first: [![Install in Kiro](https://img.shields.io/badge/Install_in_Kiro-7C3AED?style=for-the-badge)](https://kiro.dev/launch/mcp/add?name=origin-pro&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--quiet%22%2C%22--from%22%2C%22https%3A%2F%2Fgithub.com%2Fshu-xiao%2FOrigin-Pro-MCP%2Farchive%2Frefs%2Ftags%2Fv0.4.0.zip%22%2C%22origin-pro-mcp%22%5D%7D)
 
 ### Websites and phone apps
 
@@ -187,7 +193,7 @@ If the app asks for permission to use a tool, allow it. Origin opens by itself a
 - "Give this graph publication styling, with Temperature (K) and Absorbance (a.u.) as the axis labels."
 - "Export all graphs as PDF to `C:\Users\me\figures`."
 
-**Keep a copy of important projects.** The AI can change and save files. By default, this server also saves an open project over its own file every 5 minutes and before risky steps. To limit where it can write, or to turn autosave off, see [Settings](#settings).
+**Keep a copy of important projects.** The AI can change and save files. To limit where it can write, or to have it save open projects automatically, see [Settings](#settings).
 
 ## Common problems
 
@@ -204,11 +210,10 @@ More error messages are explained in [Troubleshooting](#troubleshooting).
 
 ## Update or remove
 
-**Update.** The Claude plugin updates itself when Sync automatically is on. For every other method, run this in Command Prompt:
+**Update.** The Claude plugin updates itself to each new release when Sync automatically is on. Every other method keeps the version named in its settings (`v…` in the address) until you change it:
 
-```bat
-uvx --refresh --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-cli list
-```
+- **Claude Desktop extension, setup files, and buttons:** download the file or click the button in the [README](../README.md) again. The setup files change the address in Codex and Antigravity for you.
+- **Settings you typed or pasted:** replace the address with the one on this page. For a command such as `claude mcp add`, remove the old `origin-pro` entry first.
 
 Then restart your computer, or close every AI app that uses the server and wait 10 minutes, so that the old version stops running.
 
@@ -232,13 +237,13 @@ This is a fork of [`youngminsw/Origin-Pro-MCP`](https://github.com/youngminsw/Or
 - **Optional write sandbox** with `ORIGIN_PRO_MCP_ALLOWED_ROOTS` (see the table below). Without it, writes are unrestricted, as upstream.
 - **Tests run on Windows too.** The unit suite passes on Windows as well as Linux.
 
-The package still reports version `0.3.1`, the same as upstream, so the version number cannot tell the two apart; check the install source instead. `origin-pro-mcp` on PyPI is the **upstream** release and does not include these changes.
+This fork has its own version numbers from `0.4.0`, which do not match upstream's. `origin-pro-mcp` on PyPI is the **upstream** release and does not include these changes.
 
 ## Other ways to install
 
 **Agent in WSL.** The agent may run in WSL, but the server must run on Windows, because WSL/Linux Python cannot reach Origin. Use the same settings with `uvx.exe` as the command. If WSL cannot find it, give the full path, for example `/mnt/c/Users/YOU/.local/bin/uvx.exe`.
 
-**pip.** With Windows Python 3.10 or newer, run `pip install https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip` and set `command` to `origin-pro-mcp` with no `args`. If you use a virtual environment, give the full path of its `origin-pro-mcp.exe`.
+**pip.** With Windows Python 3.10 or newer, run `pip install https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip` and set `command` to `origin-pro-mcp` with no `args`. If you use a virtual environment, give the full path of its `origin-pro-mcp.exe`.
 
 **Local checkout.** Clone the repository to a Windows drive and run `pip install -e .` in it, or put its Windows path after `--from` and add `"--refresh"` before `"--from"` to pick up your edits. Do not run it from a `\\wsl.localhost\...` path: the background daemon cannot start from there, and Origin never opens.
 
@@ -247,7 +252,7 @@ The package still reports version `0.3.1`, the same as upstream, so the version 
 ### For AI agents setting this up
 
 1. The server must run on **Windows** with a licensed Origin. From WSL, launch `uvx.exe`, never WSL Python.
-2. Register a stdio server named `origin-pro` with command `uvx` and arguments `--quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/heads/main.zip origin-pro-mcp`. Keep the arguments as separate array entries, and keep the servers already in the user's config.
+2. Register a stdio server named `origin-pro` with command `uvx` and arguments `--quiet --from https://github.com/shu-xiao/Origin-Pro-MCP/archive/refs/tags/v0.4.0.zip origin-pro-mcp`. Keep the arguments as separate array entries, and keep the servers already in the user's config.
 3. Run Step 2 first, so that the download does not hit the client's start-up timeout.
 4. The bundled skills need no file copying: call **`list_skills`** and **`get_skill(name)`**. Read `publication-figure` before building or styling a figure for a paper, `colormap-3d-figures` for heatmaps, contours, and 3D plots, and `labtalk-gotchas` before a non-trivial `run_labtalk` script.
 
@@ -258,11 +263,11 @@ Settings are environment variables. For one computer, put them in `%USERPROFILE%
 ```json
 {
   "ORIGIN_PRO_MCP_ALLOWED_ROOTS": "C:\\Users\\YOU\\Documents\\Origin",
-  "ORIGIN_PRO_MCP_AUTOSAVE": "off"
+  "ORIGIN_PRO_MCP_AUTOSAVE": "on"
 }
 ```
 
-This example lets the server's save and export tools write only to one folder, and turns autosave off. Every value is text in quotes, and backslashes are doubled. If the file cannot be read, the server does not start, so a typing error cannot silently lift the write limits. Changes apply when the daemon next starts.
+This example lets the server's save and export tools write only to one folder, and turns autosave on. Every value is text in quotes, and backslashes are doubled. If the file cannot be read, the server does not start, so a typing error cannot silently lift the write limits. Changes apply when the daemon next starts.
 
 You can also set them in the `env` section of one app's MCP settings; a variable set there wins over the file.
 
@@ -280,19 +285,19 @@ You do not need to start Origin yourself. The server launches a separate Origin 
 The background daemon runs one isolated Origin instance per session. These
 environment variables harden it against a wedged Origin COM call (a synchronous
 operation that never returns) and against destructive mistakes.
-Some default **off**; the wedge/data-safety ones now default **on** because they
-are safe (see each row). Set any to `off` to opt out.
+Some default **off**, including autosave, because it writes over your project file;
+the wedge-safety ones default **on** (see each row). Set any to `off` to opt out.
 
 | Variable | Default | Effect |
 | :--- | :--- | :--- |
 | `ORIGIN_PRO_MCP_DISPATCH_TIMEOUT` | `90` | Soft budget (seconds) for each tool dispatch. If Origin doesn't respond within it, a persistent per-session watchdog is polled for the modal dialog that is blocking it: when one is found, the error **names its exact title** and says whether it was already auto-dismissed (the call may still finish: check the result before repeating it) or is waiting for you to close it by hand; if none is found it falls back to the generic "most likely a modal dialog" message. NOTHING is killed at this stage. A call still queued behind another one by then is cancelled. Set `off`/`0` to disable. |
 | `ORIGIN_PRO_MCP_DISPATCH_KILL_GRACE` | `90` | Grace (seconds) AFTER the soft warning before Origin is **force-killed** as a last resort (so a wedged session can never permanently hold a pool slot). Total time to a hard reset = timeout + grace (default 180s). Set `off`/`0` for no warning phase (legacy: force-kill straight at the soft budget). |
 | `ORIGIN_PRO_MCP_DIALOG_AUTODISMISS` | `on` | Every session runs a persistent watchdog that polls (~2s) for modal dialogs owned by its Origin process and records their titles. By **default** it also auto-dismisses (closes) each one it finds, so a startup or mid-session dialog no longer freezes the session. Set to `0`/`off`/`false`/`no` to keep detection and reporting (dispatch-timeout errors still name the dialog) without the daemon closing it — you then close it by hand in the Origin window. |
-| `ORIGIN_PRO_MCP_AUTOSAVE` | `on` | Save the project **in place** (the file of the project that is open now, same name — like pressing Save; not before `load_project` reopens that same file) **before** a destructive op (delete graph/plot, column deletion, project load/new, overwriting a populated sheet, or a `confirm`ed destructive `run_labtalk`), so a bad edit is recoverable by reloading. It never writes a differently-named copy, and never overwrites a real file with an empty/blanked project (N5-safe). Only saves a project that already has a file on disk, and never the Origin you `ATTACH` to. Set `off` to disable autosave entirely. |
-| `ORIGIN_PRO_MCP_AUTOSAVE_INTERVAL` | `300` | Also save the project **in place** every N seconds (proactive autosave), not just before destructive ops. Applies to agent-isolated sessions with a saved project; the Origin you `ATTACH` to is left to you. `off`/`0` disables periodic autosave (preflight still runs). |
+| `ORIGIN_PRO_MCP_AUTOSAVE` | `off` | Set `on` to save the project **in place** (the file of the project that is open now, same name — like pressing Save; not before `load_project` reopens that same file) **before** a destructive op (delete graph/plot, column deletion, project load/new, overwriting a populated sheet, or a `confirm`ed destructive `run_labtalk`), so a bad edit is recoverable by reloading. It never writes a differently-named copy, and never overwrites a real file with an empty/blanked project (N5-safe). Only saves a project that already has a file on disk, and never the Origin you `ATTACH` to. While it is off, nothing is saved unless the AI or you save. |
+| `ORIGIN_PRO_MCP_AUTOSAVE_INTERVAL` | `300` | When autosave is on, also save the project **in place** every N seconds (proactive autosave), not just before destructive ops. Applies to agent-isolated sessions with a saved project; the Origin you `ATTACH` to is left to you. `off`/`0` disables periodic autosave (preflight still runs). |
 | `ORIGIN_PRO_MCP_AUTOSAVE_REQUIRED` | `1` | When autosave is on and a required *preflight* in-place save fails, the destructive op is **not** run and an error is returned. Set `0` to proceed without saving. |
 | `ORIGIN_PRO_MCP_REAP_CLOSE` | `off` | Session lifecycle: by **default** a session ending gracefully (idle / client disconnect) is **detached** — the session's worker thread stops but *your Origin window is left exactly as it was (original save path and unsaved edits intact) so you keep the project*. Set `1` to restore the old save-a-recovery-copy-and-close behavior. (By default an Origin that is still busy when the client disconnects is left to finish; it is force-killed only if the call runs past `ORIGIN_PRO_MCP_DISPATCH_TIMEOUT` plus the kill grace. With `1`, one that has not finished within seconds is force-killed.) |
-| `ORIGIN_PRO_MCP_IDLE_RELEASE` | `120` | After this many seconds without a tool call, the session lets go of its Origin so **you can close the window with its X button** (Origin refuses to close while a COM client holds it). The window and unsaved edits stay as they are (an Origin with an **empty** project exits by itself when released); a project that already has a file is autosaved first (see `ORIGIN_PRO_MCP_AUTOSAVE`). The next tool call reconnects to the same window, or, if you closed it, starts a new Origin, reopens the last saved project, and tells the agent. Not done while another Origin is running (the way back would be ambiguous) or for the Origin you `ATTACH` to. `off`/`0` disables it. **Not idle yet?** Press X anyway: Origin refuses the first time, the daemon sees that message, dismisses it and lets go within a few seconds (after any running tool call), and pressing X again closes the window (an empty one closes after the first press). |
+| `ORIGIN_PRO_MCP_IDLE_RELEASE` | `120` | After this many seconds without a tool call, the session lets go of its Origin so **you can close the window with its X button** (Origin refuses to close while a COM client holds it). The window and unsaved edits stay as they are (an Origin with an **empty** project exits by itself when released); with autosave on, a project that already has a file is saved first (see `ORIGIN_PRO_MCP_AUTOSAVE`). The next tool call reconnects to the same window, or, if you closed it, starts a new Origin, reopens the last saved project, and tells the agent. Not done while another Origin is running (the way back would be ambiguous) or for the Origin you `ATTACH` to. `off`/`0` disables it. **Not idle yet?** Press X anyway: Origin refuses the first time, the daemon sees that message, dismisses it and lets go within a few seconds (after any running tool call), and pressing X again closes the window (an empty one closes after the first press). |
 | `ORIGIN_PRO_MCP_SWEEP_ORPHANS` | `off` | By **default** a restarting daemon does **not** kill leftover Origin windows (so a restart never destroys a project you kept open). Set `1` to have startup reclaim leftover Origins (orphan cleanup, at the cost of closing kept windows). |
 | `ORIGIN_PRO_MCP_NO_SPAWN` | `off` | Set `1` to stop the shim from auto-respawning the daemon. Use it to shut the daemon down from the process manager and keep it stopped — tool calls then return a clear "daemon not running" error instead of relaunching it. |
 | `ORIGIN_PRO_MCP_ATTACH` | `off` | Set `1` so this session **attaches to the Origin you already have open** (the shared `ApplicationSI` instance) instead of spawning a fresh isolated one — the agent then works on your currently-open project. Only **one** session can attach (a second falls back to an isolated instance); other agents keep their own isolated Origins. The attached instance is never force-killed by the daemon (it's yours). |
