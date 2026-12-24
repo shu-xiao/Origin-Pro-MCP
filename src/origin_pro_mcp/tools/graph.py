@@ -39,6 +39,7 @@ from .style_helpers import (
     rebuild_legend,
     set_graph_title,
     settle_new_plots,
+    ungrouped_columns,
     verify_layer_value,
 )
 
@@ -325,6 +326,11 @@ def add_plot_to_graph(
         )
         raise ValueError(msg)
     settle_new_plots(safe_graph_name, expected_min_plots=prior_count + 1)
+    if safe_plot_type == "column":
+        with ungrouped_columns(safe_graph_name) as several:
+            pass  # leaving it puts the series side by side
+        if several and not legend_texts:  # grouping lists error bars as well
+            rebuild_legend(safe_graph_name)
     if legend_texts:  # Origin dropped them when the plot was added
         rebuild_legend(safe_graph_name, legend_texts)
         keep_legend_in_frame(safe_graph_name)
@@ -752,13 +758,16 @@ def _rescale_axis_to_data(graph_name: str, axis: str, is_log: bool) -> bool:
     exponents). For a log axis, non-positive points are dropped so the range
     can't collapse to a garbage decade like 1E-9. Best-effort: returns False
     (leaving Origin's auto range) when the data can't be read."""
-    from .style_helpers import _collect_xy, edge_margin, error_bar_ends, pad_range
+    from .style_helpers import (
+        _collect_xy, column_plots, column_range, edge_margin, error_bar_ends, pad_range,
+    )
 
     try:
         xs, ys = _collect_xy(graph_name)
         xs = xs + error_bar_ends(graph_name, "x")
         ys = ys + error_bar_ends(graph_name)
         margin = edge_margin(graph_name)
+        columns = not is_log and bool(column_plots(graph_name))
     except Exception:
         return False
     vals = [v for v in (xs if axis == "x" else ys) if v is not None]
@@ -766,10 +775,11 @@ def _rescale_axis_to_data(graph_name: str, axis: str, is_log: bool) -> bool:
         vals = [v for v in vals if v > 0]
     if len(vals) < 2:
         return False
-    lo, hi = min(vals), max(vals)
+    lo, hi = column_range(vals, axis) if columns else (min(vals), max(vals))
     if lo == hi:
         return False
-    lo, hi = pad_range(lo, hi, margin, is_log)
+    if not columns:
+        lo, hi = pad_range(lo, hi, margin, is_log)
     return bool(graph_layer_execute(
         graph_name, f"layer.{axis}.from = {lo}; layer.{axis}.to = {hi};"
     ))

@@ -676,6 +676,53 @@ def _plot_has_symbols(plot_name: str) -> bool:
     return get_lt_var("__mcpk") >= 1
 
 
+_COLUMN_PLOT = 203
+
+
+def column_plots(graph_name: str, infos: list | None = None) -> list:
+    """Names of the data plots if all of them are (vertical) columns, else []."""
+    if infos is None:
+        infos = get_plot_info(graph_name)
+    names = [p["name"] for p in infos if not p["is_error"]]
+    for name in names:
+        if not execute_labtalk(f"__mcppt = 0; get {name} -pt __mcppt;"):
+            return []
+        if get_lt_var("__mcppt") != _COLUMN_PLOT:
+            return []
+    return names
+
+
+@contextmanager
+def ungrouped_columns(graph_name: str, infos: list | None = None):
+    """Ungroup column series for the block, then put them side by side again.
+    Yields True if there are several. Origin draws ungrouped ones on top of each
+    other, and while they are grouped it ignores colours. After grouping only the
+    first series keeps its own; Origin picks the others."""
+    several = len(column_plots(graph_name, infos)) > 1
+    if several:
+        execute_labtalk(f"win -a {graph_name}; layer -gu;")
+    try:
+        yield several
+    finally:
+        if several:
+            execute_labtalk(f"win -a {graph_name}; layer -g;")
+
+
+def column_range(values: list, axis: str) -> tuple:
+    """(lo, hi) of a linear axis that shows columns whole: half a step beyond the
+    first and last X, and Y from 0."""
+    lo, hi = min(values), max(values)
+    if axis == "x":
+        xs = sorted(set(values))
+        half = min((b - a for a, b in zip(xs, xs[1:])), default=1.0) / 2
+        return lo - half, hi + half
+    lo, hi = min(lo, 0.0), max(hi, 0.0)
+    if lo == hi:
+        return lo, hi
+    padded = pad_range(lo, hi, _EDGE_MARGIN, False)
+    return (padded[0] if lo < 0 else 0.0), (padded[1] if hi > 0 else 0.0)
+
+
 # Share of the axis length left free beyond the first and last symbol.
 _EDGE_MARGIN = 0.04
 

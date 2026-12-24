@@ -12,6 +12,8 @@ from ..labtalk_safe import (
 from .style_helpers import (
     _collect_xy,
     _plot_has_symbols,
+    column_plots,
+    column_range,
     edge_margin,
     error_bar_ends,
     get_plot_info,
@@ -25,6 +27,7 @@ from .style_helpers import (
     require_data_plots,
     set_legend_entries,
     settle_new_plots,
+    ungrouped_columns,
     verify_layer_value,
 )
 
@@ -120,7 +123,8 @@ def _tight_axis_cmds(
     else the data extent read via ``_collect_xy``, error bars included. Lines
     are set TIGHT (the curve touches the axes; if the data starts at 0 the axis
     starts at 0). With symbols or error bars a small margin is added, because
-    the frame would cut the first and last point in half. Plus a capped tick
+    the frame would cut the first and last point in half. Columns are shown whole,
+    from 0 (see ``column_range``). Plus a capped tick
     increment. Never raises: when the
     data can't be read (or an axis has no usable points) that axis is left on
     Origin's auto range. A log axis uses the positive data only and keeps
@@ -131,8 +135,9 @@ def _tight_axis_cmds(
         xs = xs + error_bar_ends(graph_name, "x")
         ys = ys + error_bar_ends(graph_name)
         margin = edge_margin(graph_name)
+        columns = bool(column_plots(graph_name))
     except Exception:
-        xs, ys, margin = [], [], 0.0
+        xs, ys, margin, columns = [], [], 0.0, False
     x_vals = [x for x in xs if x is not None]
 
     cmds: list[str] = []
@@ -143,8 +148,12 @@ def _tight_axis_cmds(
         is_log = _is_log_axis(graph_name, prefix)
         if is_log:
             values = [v for v in values if v > 0]
-        lo = lo_opt if lo_opt is not None else (min(values) if values else None)
-        hi = hi_opt if hi_opt is not None else (max(values) if values else None)
+        whole = columns and not is_log and bool(values)
+        data_lo, data_hi = (
+            column_range(values, prefix) if whole
+            else (min(values), max(values)) if values else (None, None))
+        lo = lo_opt if lo_opt is not None else data_lo
+        hi = hi_opt if hi_opt is not None else data_hi
         if lo is None or hi is None:
             # One bound was asked for, but the data gives no other one.
             for end, bound in (("from", lo_opt), ("to", hi_opt)):
@@ -153,7 +162,7 @@ def _tight_axis_cmds(
             continue
         if lo == hi:
             continue  # a single value has no range
-        padded = pad_range(lo, hi, margin, is_log)
+        padded = (lo, hi) if whole else pad_range(lo, hi, margin, is_log)
         lo = lo if lo_opt is not None else padded[0]
         hi = hi if hi_opt is not None else padded[1]
         cmds.append(f"layer.{prefix}.from = {lo}; layer.{prefix}.to = {hi};")
@@ -314,8 +323,20 @@ def set_plot_style(
         # its OWN call (P8), never combined with the `-c` flag above.
         flags.append(f"-cf {c}")
 
-    for flag in flags:
-        _set(pname, flag)
+    columns_note = ""
+    if flags and len(column_plots(safe_graph_name, infos)) > 1:
+        legend_texts = read_legend_texts(safe_graph_name)
+        with ungrouped_columns(safe_graph_name, infos):
+            for flag in flags:
+                _set(pname, flag)
+        rebuild_legend(safe_graph_name, legend_texts)
+        if c is not None and idx > 0:
+            columns_note = (
+                "; WARNING: Origin picks the colors of side-by-side columns after "
+                "the first series, so this color probably does not show")
+    else:
+        for flag in flags:
+            _set(pname, flag)
     if flags:
         time.sleep(0.2)
 
@@ -337,7 +358,7 @@ def set_plot_style(
         )
     return (
         f"Updated style for plot {plot_index} ({pname}) in "
-        f"{safe_graph_name}{error_note}{grouping_note}"
+        f"{safe_graph_name}{error_note}{columns_note or grouping_note}"
     )
 
 
@@ -609,27 +630,28 @@ def apply_publication_style(
     import time
     data_index = 0
     colors = {}
-    for info in sorted(plot_infos, key=lambda p: p["is_error"]):  # curves first
-        pname = info["name"]
-        if info["is_error"]:
-            color = colors.get(info.get("owner"), _rgb(PASTEL_RGB[0]))
-            graph_layer_execute(safe_graph_name, f"set {pname} -c {color};")
-            graph_layer_execute(safe_graph_name, f"set {pname} -erw {_PUB_ERROR_BAR_WIDTH_PT};")
-            graph_layer_execute(safe_graph_name, f"set {pname} -erwc {_PUB_ERROR_CAP_WIDTH};")
-            continue
-        current_color = colors[pname] = _rgb(PASTEL_RGB[data_index % len(PASTEL_RGB)])
-        shape = SYMBOL_SHAPES.get(data_index + 1, 2)
-        data_index += 1
+    with ungrouped_columns(safe_graph_name, plot_infos) as several_columns:
+        for info in sorted(plot_infos, key=lambda p: p["is_error"]):  # curves first
+            pname = info["name"]
+            if info["is_error"]:
+                color = colors.get(info.get("owner"), _rgb(PASTEL_RGB[0]))
+                graph_layer_execute(safe_graph_name, f"set {pname} -c {color};")
+                graph_layer_execute(safe_graph_name, f"set {pname} -erw {_PUB_ERROR_BAR_WIDTH_PT};")
+                graph_layer_execute(safe_graph_name, f"set {pname} -erwc {_PUB_ERROR_CAP_WIDTH};")
+                continue
+            current_color = colors[pname] = _rgb(PASTEL_RGB[data_index % len(PASTEL_RGB)])
+            shape = SYMBOL_SHAPES.get(data_index + 1, 2)
+            data_index += 1
 
-        line_width_units = int(_PUB_LINE_WIDTH_PT * _WIDTH_UNITS_PER_POINT)
-        graph_layer_execute(safe_graph_name, f"set {pname} -c {current_color};")
-        graph_layer_execute(safe_graph_name, f"set {pname} -w {line_width_units};")
-        if _plot_has_symbols(pname):
-            graph_layer_execute(safe_graph_name, f"set {pname} -k {shape};")
-            graph_layer_execute(safe_graph_name, f"set {pname} -z {_PUB_SYMBOL_SIZE};")
-        else:
-            # bar/column/area-type plots: color the fill too, as its own call.
-            graph_layer_execute(safe_graph_name, f"set {pname} -cf {current_color};")
+            line_width_units = int(_PUB_LINE_WIDTH_PT * _WIDTH_UNITS_PER_POINT)
+            graph_layer_execute(safe_graph_name, f"set {pname} -c {current_color};")
+            graph_layer_execute(safe_graph_name, f"set {pname} -w {line_width_units};")
+            if _plot_has_symbols(pname):
+                graph_layer_execute(safe_graph_name, f"set {pname} -k {shape};")
+                graph_layer_execute(safe_graph_name, f"set {pname} -z {_PUB_SYMBOL_SIZE};")
+            else:
+                # bar/column/area-type plots: color the fill too, as its own call.
+                graph_layer_execute(safe_graph_name, f"set {pname} -cf {current_color};")
     time.sleep(0.3)
 
     # 8. Legend — reconstruct, then customize: bold entries, no border
@@ -672,6 +694,9 @@ def apply_publication_style(
             "overridden by the group — call ungroup_plots first if the "
             "palette doesn't look right"
         )
+    if several_columns:
+        grouping_note = ("; NOTE: the columns stand side by side; Origin picks their "
+                         "colors after the first series")
     requested_labels = [a for a, lbl in (("x", x_label), ("y", y_label)) if lbl]
     if not requested_labels:
         labels_phrase = "Arial bold labels"
