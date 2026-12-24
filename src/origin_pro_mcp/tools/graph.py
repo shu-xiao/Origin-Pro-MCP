@@ -27,10 +27,13 @@ from ..labtalk_safe import (
     windows_path,
 )
 from .style_helpers import (
+    _legend_lines,
     acquire_graph_layer,
+    find_plot_name,
     get_plot_info,
     graph_layer_execute,
     keep_legend_in_frame,
+    note_bar_owner,
     read_layer_value,
     read_legend_texts,
     rebuild_legend,
@@ -349,7 +352,7 @@ def remove_plot(graph_name: str, plot_index: int = 1) -> str:
     """Remove a single data plot from a graph's first layer.
 
     Use this to delete a stray/duplicate/dead-guide curve without touching the
-    others. Removes ONLY the plot at `plot_index` via the COM DataPlot's
+    others. Its error bars go with it. Removes ONLY the plot at `plot_index` via the COM DataPlot's
     `Destroy()` — so when the SAME dataset is plotted more than once, only the
     indexed copy goes (the LabTalk `layer -e <dataset>` route removed EVERY plot
     of that dataset, since it addresses by dataset NAME, not by plot; verified).
@@ -389,17 +392,22 @@ def remove_plot(graph_name: str, plot_index: int = 1) -> str:
     # Fresh, activated layer handle so this works on graphs loaded from a .opju,
     # not only in-session ones. Destroy() removes just this one DataPlot.
     legend_texts = read_legend_texts(safe_graph)
+    # Its error bars go too; alone they would float on the graph.
+    had_legend = bool(_legend_lines(safe_graph))
+    bars = [i for i, p in enumerate(infos) if p["is_error"] and p["owner"] == pname]
     gl = acquire_graph_layer(safe_graph)
     try:
-        gl.DataPlots.Item(com_index).Destroy()
+        for position in sorted([com_index, *bars], reverse=True):
+            gl.DataPlots.Item(position).Destroy()
     except Exception as exc:  # noqa: BLE001 - surface any COM failure truthfully
         msg = f"Origin could not remove plot {plot_index} ({pname}) from {safe_graph}: {exc}"
         raise ValueError(msg) from exc
     survivors = [p["name"] for p in get_plot_info(safe_graph)]
-    if legend_texts:
+    if had_legend:  # else a line for the last plot number stays, as "%(3)"
         rebuild_legend(safe_graph, legend_texts)
     return (
-        f"Removed data plot {plot_index} ({pname}) from {safe_graph}. "
+        f"Removed data plot {plot_index} ({pname})"
+        f"{' and its error bars' if bars else ''} from {safe_graph}. "
         f"Remaining plots: {survivors}"
     )
 
@@ -456,6 +464,11 @@ def set_error_bars(
 
     infos_before = get_plot_info(safe_graph)
     data_before = sum(1 for p in infos_before if not p["is_error"])
+    y_plot = find_plot_name(safe_graph, safe_book, safe_sheet, safe_y)
+    if not y_plot:
+        msg = (f"Column {safe_y} of {ref} is not plotted on {safe_graph}, so it "
+               "cannot get error bars. Nothing was changed.")
+        raise ValueError(msg)
     legend_texts = read_legend_texts(safe_graph)
 
     # 1. Plot the error column into the layer (so it is a "plotted dataset").
@@ -478,12 +491,13 @@ def set_error_bars(
         execute_labtalk(f"wks.col{safe_err}.type = {desig};")
     except ValueError:  # step 6 reports it and removes the stray curve
         pass
-    execute_labtalk(
-        f"win -a {safe_graph}; "
-        f"range __mcp_yr = {ref}!col({safe_y}); "
-        f"range __mcp_er = {ref}!col({safe_err}); "
-        f"set __mcp_er {flag} __mcp_yr;"
-    )
+    # By plot name: with range variables Origin 2018 accepts the command but
+    # draws no bars.
+    err_plot = find_plot_name(safe_graph, safe_book, safe_sheet, safe_err)
+    set_ok = bool(err_plot) and bool(execute_labtalk(
+        f"win -a {safe_graph}; set {err_plot} {flag} {y_plot};"))
+    if set_ok:
+        note_bar_owner(safe_graph, err_plot, y_plot)
     rebuild_legend(safe_graph, legend_texts)
     if legend_texts:
         keep_legend_in_frame(safe_graph)
@@ -500,7 +514,7 @@ def set_error_bars(
         col_type = -1  # unknown
     infos_after = get_plot_info(safe_graph)
     data_after = sum(1 for p in infos_after if not p["is_error"])
-    attached = col_type == desig
+    attached = set_ok and col_type == desig
     if safe_dir == "y":
         attached = (
             attached
@@ -742,6 +756,7 @@ def _rescale_axis_to_data(graph_name: str, axis: str, is_log: bool) -> bool:
 
     try:
         xs, ys = _collect_xy(graph_name)
+        xs = xs + error_bar_ends(graph_name, "x")
         ys = ys + error_bar_ends(graph_name)
         margin = edge_margin(graph_name)
     except Exception:

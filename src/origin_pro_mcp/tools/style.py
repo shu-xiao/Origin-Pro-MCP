@@ -128,6 +128,7 @@ def _tight_axis_cmds(
     """
     try:
         xs, ys = _collect_xy(graph_name)
+        xs = xs + error_bar_ends(graph_name, "x")
         ys = ys + error_bar_ends(graph_name)
         margin = edge_margin(graph_name)
     except Exception:
@@ -353,13 +354,7 @@ def _apply_error_bar_style(
     ALL error plots on the layer when none are adjacent. Raises ValueError
     when the graph has no error plots at all. Returns a note to append to the
     caller's return message."""
-    pos = next((i for i, p in enumerate(infos) if p["name"] == pname), None)
-    adjacent = []
-    if pos is not None:
-        i = pos + 1
-        while i < len(infos) and infos[i]["is_error"]:
-            adjacent.append(infos[i]["name"])
-            i += 1
+    adjacent = [p["name"] for p in infos if p["is_error"] and p.get("owner") == pname]
 
     all_errors = [p["name"] for p in infos if p["is_error"]]
     if not all_errors:
@@ -613,15 +608,16 @@ def apply_publication_style(
     # combine flags across a single `set` call.
     import time
     data_index = 0
-    current_color = _rgb(PASTEL_RGB[0])
-    for info in plot_infos:
+    colors = {}
+    for info in sorted(plot_infos, key=lambda p: p["is_error"]):  # curves first
         pname = info["name"]
         if info["is_error"]:
-            graph_layer_execute(safe_graph_name, f"set {pname} -c {current_color};")
+            color = colors.get(info.get("owner"), _rgb(PASTEL_RGB[0]))
+            graph_layer_execute(safe_graph_name, f"set {pname} -c {color};")
             graph_layer_execute(safe_graph_name, f"set {pname} -erw {_PUB_ERROR_BAR_WIDTH_PT};")
             graph_layer_execute(safe_graph_name, f"set {pname} -erwc {_PUB_ERROR_CAP_WIDTH};")
             continue
-        current_color = _rgb(PASTEL_RGB[data_index % len(PASTEL_RGB)])
+        current_color = colors[pname] = _rgb(PASTEL_RGB[data_index % len(PASTEL_RGB)])
         shape = SYMBOL_SHAPES.get(data_index + 1, 2)
         data_index += 1
 

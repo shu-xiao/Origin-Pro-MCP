@@ -49,6 +49,8 @@ def _fake_attach_success(fake_origin, monkeypatch, *, desig, err_is_error=True):
         return seq[i]
 
     monkeypatch.setattr(graph, "get_plot_info", _infos)
+    monkeypatch.setattr(graph, "find_plot_name",
+                        lambda _g, _b, _s, col: {2: "G_B", 3: "G_C"}[col])
     fake_origin.lt_vars["__mcp_ct"] = float(desig)
 
 
@@ -63,7 +65,7 @@ def test_set_error_bars_y_settles_and_attaches(fake_origin, monkeypatch):
     assert "y-error bars" in msg
     joined = " ".join(fake_origin.executed)
     assert "plotxy iy:=[Book1]Sheet1!col(3)" in joined
-    assert "set __mcp_er -o __mcp_yr" in joined
+    assert "set G_C -o G_B" in joined
     assert "wks.col3.type = 3" in joined
     assert "legend -r" in joined
 
@@ -74,7 +76,7 @@ def test_set_error_bars_x_direction(fake_origin, monkeypatch):
     # X error: verification keys on the X-Error designation (7) reading back.
     _fake_attach_success(fake_origin, monkeypatch, desig=7, err_is_error=False)
     set_error_bars("Graph1", "Book1", "Sheet1", y_col=2, err_col=3, direction="x")
-    assert any("set __mcp_er -ox __mcp_yr" in s for s in fake_origin.executed)
+    assert any("set G_C -ox G_B" in s for s in fake_origin.executed)
 
 
 def test_set_error_bars_fails_honestly_and_removes_stray(fake_origin, monkeypatch):
@@ -100,6 +102,8 @@ def test_set_error_bars_fails_honestly_and_removes_stray(fake_origin, monkeypatc
         return seq[i]
 
     monkeypatch.setattr(graph, "get_plot_info", _infos)
+    monkeypatch.setattr(graph, "find_plot_name",
+                        lambda _g, _b, _s, col: {2: "G_B", 3: "G_C"}[col])
     # __mcp_ct stays 0 (designation did not stick).
     with pytest.raises(ValueError, match="did not convert to error bars"):
         set_error_bars("Graph1", "Book1", "Sheet1", y_col=2, err_col=3)

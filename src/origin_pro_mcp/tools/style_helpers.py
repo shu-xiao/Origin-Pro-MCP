@@ -16,6 +16,7 @@ from ..origin_connection import (
 # COM Column.Type designation codes (Origin 2020 type library)
 _COM_COLTYPE_Y_ERROR = 2
 _COM_COLTYPE_X = 3
+_COM_COLTYPE_X_ERROR = 6
 
 
 def _find_layer_com(o, safe_graph_name: str):
@@ -192,10 +193,28 @@ def _sheet_columns(o, target: str):
     return by_name, x_cols
 
 
-def _find_source_column(o, book: str, short: str):
+def _plot_sheet(graph_name: str, number: int) -> str:
+    """Sheet of the data behind plot ``number`` of the first layer, or ''.
+
+    The plot's name does not say: ``Book1_B@2`` ends in an internal number, not
+    the sheet's position, and a first sheet that was moved keeps names without
+    one."""
+    def read():
+        set_lt_str("_opm_ps$", "")
+        if not execute_labtalk(f"range -w _opm_pr = [{graph_name}]1!{number}; "
+                               "_opm_ps$ = _opm_pr.getlayer()$;"):
+            return ""
+        match = re.fullmatch(r"\[[^\]]+\](.+)!", str(get_lt_str("_opm_ps$") or ""))
+        return match.group(1).strip('"') if match else ""
+
+    return _read_once(("plot sheet", graph_name, number), read)
+
+
+def _find_source_column(o, book: str, short: str, sheet: str = ""):
     """Locate a plot's source column ``<book>_<short>`` WITHOUT the deep
     all-pages + page.Layers COM traversal that can crash Origin on heavy
-    projects. Uses the crash-safe shared ``sheet_names`` (LabTalk) + direct
+    projects. With ``sheet`` (see ``_plot_sheet``) only that sheet is searched,
+    else the first one that has the column. Uses the crash-safe shared ``sheet_names`` (LabTalk) + direct
     ``FindWorksheet``, isolating each column read.
 
     ``x_index`` is the X column the plot uses: the nearest one to the LEFT of
@@ -203,8 +222,11 @@ def _find_source_column(o, book: str, short: str):
 
     Returns (sheet_name, y_index, x_index, col_object) or None.
     """
-    names = _read_once(
-        ("sheets", book), lambda: sheet_names(book) or _com_book_sheet_names(o, book))
+    if sheet:
+        names, short = [sheet], short.split("@")[0]
+    else:
+        names = _read_once(
+            ("sheets", book), lambda: sheet_names(book) or _com_book_sheet_names(o, book))
     for sheet in names:
         target = f"[{book}]{sheet}"
         columns = _read_once(("columns", target), lambda: _sheet_columns(o, target))
@@ -218,7 +240,7 @@ def _find_source_column(o, book: str, short: str):
     return None
 
 
-def find_plot_column(plot_name: str):
+def find_plot_column(plot_name: str, sheet: str = ""):
     """COM Column object backing a plot named '<book>_<col short name>'.
 
     Returns None when the plot name doesn't follow that pattern or no
@@ -228,7 +250,7 @@ def find_plot_column(plot_name: str):
     if len(parts) != 2:
         return None
     book, short_name = parts
-    found = _find_source_column(get_origin(), book, short_name)
+    found = _find_source_column(get_origin(), book, short_name, sheet)
     return found[3] if found is not None else None
 
 
@@ -269,20 +291,71 @@ def settle_new_plots(graph_name: str, expected_min_plots: int, timeout_s: float 
         time.sleep(0.1)
 
 
+def _read_bar_owners(graph_name: str) -> dict:
+    """{error plot: its data plot} as noted by ``note_bar_owner``."""
+    set_lt_str("_opm_bo$", "")
+    if not execute_labtalk(f"win -a {graph_name}; _opm_bo$ = page.tree.opm.bars$;"):
+        return {}
+    pairs = (p.split("=") for p in str(get_lt_str("_opm_bo$") or "").split("|"))
+    return {p[0]: p[1] for p in pairs if len(p) == 2}
+
+
+def note_bar_owner(graph_name: str, err_plot: str, data_plot: str) -> bool:
+    """Write into the graph which data plot the bars ``err_plot`` belong to.
+
+    Origin lists bars attached later after all other plots, can't move them,
+    and has no way to read whose bars they are. The note is saved with the
+    project."""
+    owners = {**_read_bar_owners(graph_name), err_plot: data_plot}
+    text = "|".join(f"{err}={data}" for err, data in owners.items())
+    return set_lt_str("_opm_bo$", text) and bool(execute_labtalk(
+        f"win -a {graph_name}; page.tree.opm.bars$ = _opm_bo$;"))
+
+
 @read_sources_once()
 def get_plot_info(graph_name: str) -> list:
-    """[{"name", "is_error"}] for each plot in Layer1, in plot order.
+    """[{"name", "is_error", "sheet", "axis", "owner"}] for each plot in Layer1,
+    in plot order.
 
     Error-bar plots appear in DataPlots like normal plots; they are
-    recognized by their source column's Y-Error designation (set by
-    create_graph/add_plot_to_graph when y_error_col is used).
+    recognized by their source column's Y- or X-Error designation. ``axis`` is
+    "y" or "x" for them and ``owner`` the name of their data plot: the noted one
+    (see ``note_bar_owner``), else the data plot before them, which is where
+    create_graph/add_plot_to_graph with y_error_col put them.
     """
     infos = []
-    for pname in get_plot_names(graph_name):
-        col = find_plot_column(pname)
-        is_error = col is not None and col.Type == _COM_COLTYPE_Y_ERROR
-        infos.append({"name": pname, "is_error": is_error})
+    for number, pname in enumerate(get_plot_names(graph_name), 1):
+        sheet = _plot_sheet(graph_name, number)
+        col = find_plot_column(pname, sheet)
+        axis = {_COM_COLTYPE_Y_ERROR: "y", _COM_COLTYPE_X_ERROR: "x"}.get(
+            col.Type if col is not None else None, "")
+        infos.append({"name": pname, "is_error": bool(axis), "sheet": sheet,
+                      "axis": axis, "owner": ""})
+    if any(p["is_error"] for p in infos):
+        noted = _read_bar_owners(graph_name)
+        data_names, previous = {p["name"] for p in infos if not p["is_error"]}, ""
+        for info in infos:
+            if not info["is_error"]:
+                previous = info["name"]
+            elif noted.get(info["name"]) in data_names:
+                info["owner"] = noted[info["name"]]
+            else:
+                info["owner"] = previous
     return infos
+
+
+@read_sources_once()
+def find_plot_name(graph_name: str, book: str, sheet: str, col: int) -> str:
+    """Name of the last plot in Layer1 that shows this column, or ''."""
+    name = ""
+    for info in get_plot_info(graph_name):
+        plot_book, _, short = info["name"].rpartition("_")
+        if plot_book.casefold() != book.casefold():
+            continue
+        found = _find_source_column(get_origin(), plot_book, short, info.get("sheet", ""))
+        if found and found[0].casefold() == sheet.casefold() and found[1] == col - 1:
+            name = info["name"]
+    return name
 
 
 def require_data_plots(graph_name: str) -> tuple[list, list]:
@@ -431,6 +504,7 @@ def rebuild_legend(
     time.sleep(0.3)
     infos = get_plot_info(safe_graph_name)
     names = [p["name"] for p in infos]
+    sheets = {p["name"]: p.get("sheet", "") for p in infos}
     numbers = [number for number, _text in _legend_lines(safe_graph_name)] or [
         str(n) for n, p in enumerate(infos, 1) if not p["is_error"]]
     numbers += [key[1:] for key in kept
@@ -446,7 +520,7 @@ def rebuild_legend(
             text = kept[_OTHER_LAYER + number]
         else:
             text = f"%({number})"
-            col = find_plot_column(name) if name else None
+            col = find_plot_column(name, sheets.get(name, "")) if name else None
             # Older versions wrote the markup into the Long Name itself.
             if bold and not (col is not None and str(col.LongName).startswith("\\b(")):
                 text = f"\\b({text})"
@@ -517,7 +591,11 @@ def _place_legend(graph_name: str, position: str) -> None:
 
 def keep_legend_in_frame(graph_name: str) -> None:
     """Place the legend anew if its box now reaches below the X axis, as it does
-    when new lines are added at the bottom. One beside the plot stays."""
+    when new lines are added at the bottom. One beside the plot stays; one above
+    it gets a higher strip."""
+    if _legend_is_above(graph_name):
+        _place_legend_above(graph_name)
+        return
     values = _read_legend_geometry(graph_name)
     if (values is not None and values["x_from"] <= values["cx"] <= values["x_to"]
             and values["cy"] - values["dy"] / 2 < values["y_from"]):
@@ -562,7 +640,7 @@ def _collect_xy(graph_name: str):
         if len(parts) != 2:
             continue
         book, short = parts
-        found = _find_source_column(o, book, short)
+        found = _find_source_column(o, book, short, info.get("sheet", ""))
         if found is None:
             continue
         sheet_name, y_idx, x_idx, _col = found
@@ -603,18 +681,23 @@ _EDGE_MARGIN = 0.04
 
 
 @read_sources_once()
-def _error_bars(graph_name: str) -> list:
-    """(x or None, low, high) of every Y error bar. An error plot follows the
-    data plot it belongs to. Best-effort, like ``_collect_xy``."""
+def _error_bars(graph_name: str, axis: str = "y") -> list:
+    """(x or None, low, high) of every Y error bar, or (y, low, high) of every
+    X error bar. Best-effort, like ``_collect_xy``."""
     o = get_origin()
-    bars, y_source = [], None
-    for info in get_plot_info(graph_name):
+    bars, sources = [], {}
+    infos = get_plot_info(graph_name)
+    for info in sorted(infos, key=lambda p: p["is_error"]):  # data plots first
         book, _, short = info["name"].rpartition("_")
-        found = _find_source_column(o, book, short) if book else None
+        found = (_find_source_column(o, book, short, info.get("sheet", ""))
+                 if book else None)
         source = (f"[{book}]{found[0]}", found[1], found[2]) if found else None
         if not info["is_error"]:
-            y_source = source
+            sources[info["name"]] = source
             continue
+        if info.get("axis", "y") != axis:
+            continue
+        y_source = sources.get(info.get("owner"))
         if source is None or y_source is None or source[0] != y_source[0]:
             continue
         target, err_idx = source[:2]
@@ -626,17 +709,18 @@ def _error_bars(graph_name: str) -> list:
             if max(err_idx, y_idx) >= len(row):
                 continue
             y, err = _cell_number(row[y_idx]), _cell_number(row[err_idx])
-            if y is not None and err is not None:
-                x = None
-                if x_idx is not None and x_idx < len(row):
-                    x = _cell_number(row[x_idx])
-                bars.append((x, y - abs(err), y + abs(err)))
+            x = None
+            if x_idx is not None and x_idx < len(row):
+                x = _cell_number(row[x_idx])
+            across, along = (x, y) if axis == "y" else (y, x)
+            if along is not None and err is not None:
+                bars.append((across, along - abs(err), along + abs(err)))
     return bars
 
 
-def error_bar_ends(graph_name: str) -> list:
-    """Y values at both ends of every Y error bar."""
-    return [end for _x, low, high in _error_bars(graph_name) for end in (low, high)]
+def error_bar_ends(graph_name: str, axis: str = "y") -> list:
+    """Values at both ends of every error bar along ``axis``."""
+    return [end for _at, low, high in _error_bars(graph_name, axis) for end in (low, high)]
 
 
 def edge_margin(graph_name: str) -> float:
@@ -696,7 +780,7 @@ def choose_legend_corner_overlap(
     points = [(x, y) for x, y in zip(xs, ys) if x is not None]
     if not points:
         return fallback, 0
-    bars = _error_bars(graph_name)
+    bars, x_bars = _error_bars(graph_name), _error_bars(graph_name, "x")
     corners = ["top-right", "top-left", "bottom-right", "bottom-left"]
     counts = {}
     for corner in corners:
@@ -706,6 +790,9 @@ def choose_legend_corner_overlap(
         ) + sum(
             1 for x, low, high in bars
             if x is not None and rx0 <= x <= rx1 and low <= ry1 and high >= ry0
+        ) + sum(
+            1 for y, low, high in x_bars
+            if y is not None and ry0 <= y <= ry1 and low <= rx1 and high >= rx0
         )
     fewest = min(counts.values())
     order = ([preferred] if preferred else []) + corners
@@ -736,6 +823,7 @@ def _read_page_layout(graph_name: str):
         "layer_h": "layer.height",
         "legend_w": "legend.width",
         "legend_h": "legend.height",
+        "legend_top": "legend.top",
     }
     vals = {}
     for key, expr in reads.items():
@@ -770,6 +858,8 @@ def set_graph_title(graph_name: str, title: str) -> None:
     if not (execute_labtalk(place) and execute_labtalk(place)):
         msg = "The graph title was set, but could not be placed above the plot."
         raise ValueError(msg)
+    if _legend_is_above(graph_name):  # make room for both
+        _place_legend_above(graph_name)
 
 
 _OUTSIDE_RIGHT_EDGE_PCT = 66.0  # plot-box right edge after shrinking, % of page
@@ -857,17 +947,66 @@ def _place_legend_outside(graph_name: str) -> bool:
     return True
 
 
+def _legend_is_above(graph_name: str) -> bool:
+    """True when the legend's top edge is above the plot frame."""
+    vals = _read_page_layout(graph_name)
+    return vals is not None and vals["legend_h"] > 0 and (
+        vals["legend_top"] < (vals["layer_top"] - 1.0) / 100.0 * vals["page_h"])
+
+
+def _place_legend_above(graph_name: str) -> bool:
+    """Lower the top of the plot and put the legend in the freed strip above it,
+    under the graph title if there is one.
+
+    For a legend too wide for the strip on the right. The bottom of the plot
+    stays where it is, so repeated calls give the same layout. Returns False if
+    the legend does not fit there either."""
+    vals = _read_page_layout(graph_name)
+    if vals is None:
+        return False
+    page_w, page_h = vals["page_w"], vals["page_h"]
+    legend_w, legend_h = vals["legend_w"], vals["legend_h"]
+    if page_h <= 0:
+        return False
+    # Else a graph without a title gives the value of the graph read before.
+    execute_labtalk("__mcp_title_h = 0; __mcp_title_top = 0;")
+    title = _read_numbers({"title_top": "title.top", "title_h": "title.height"})
+    # Without a title Origin fails or gives 0 or its missing value (-1.23e-300).
+    title_h = title["title_h"] if title and title["title_h"] > 1 else 0.0
+    if title_h and title["title_top"] >= vals["layer_top"] / 100.0 * page_h:
+        title_h = 0.0  # placed somewhere else on purpose
+    title_room = title_h / page_h * 100.0 + 1.0 if title_h else 0.0
+    top_pct = max(vals["layer_top"], legend_h / page_h * 100.0 + title_room + 4.0)
+    new_h = vals["layer_top"] + vals["layer_h"] - top_pct
+    if new_h < 35.0 or legend_w > 0.98 * page_w:
+        return False
+    execute_labtalk(f"win -a {graph_name}; layer.top = {top_pct}; layer.height = {new_h};")
+    left = (vals["layer_left"] + vals["layer_w"] / 2.0) / 100.0 * page_w - legend_w / 2.0
+    left = max(0.01 * page_w, min(left, 0.99 * page_w - legend_w))
+    top = (top_pct - 2.0) / 100.0 * page_h - legend_h
+    # The first assignment clamps inside the frame; the second escapes it.
+    execute_labtalk(f"legend.attach = 1; legend.left = {left}; legend.top = {top};")
+    execute_labtalk(f"legend.left = {left}; legend.top = {top};")
+    if title_h:
+        title_top = top - title_h - 0.01 * page_h
+        execute_labtalk(f"title.top = {title_top};")
+        execute_labtalk(f"title.top = {title_top};")
+    return True
+
+
 def place_legend_avoiding_data(graph_name: str, preferred: str | None = None) -> str:
     """Place the legend so it never covers data.
 
     Prefers the emptiest inside corner; when every corner still overlaps data,
     falls back to placing the legend OUTSIDE the frame on the right (shrinking
-    the plot to make room). Returns the placement used ("top-right", …, or
-    "outside-right").
+    the plot to make room), or above it when the legend is too wide for that.
+    Returns the placement used ("top-right", …, "outside-right" or "outside-top").
     """
     safe_graph_name = labtalk_name(graph_name, "graph_name")
     corner, overlap = choose_legend_corner_overlap(safe_graph_name, preferred)
     if overlap > 0 and _place_legend_outside(safe_graph_name):
         return "outside-right"
+    if overlap > 0 and _place_legend_above(safe_graph_name):
+        return "outside-top"
     _place_legend(safe_graph_name, corner)
     return corner
