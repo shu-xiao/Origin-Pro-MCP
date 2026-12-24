@@ -396,7 +396,7 @@ Origin itself is Windows-only (OriginLab ships no macOS or Linux build), so the 
 
 ## Direct LabTalk Safety
 
-The `run_labtalk` tool is available by default for styling, analysis, graph tweaks, and other advanced Origin operations. Most commands, including save, open, and `expGraph`, run freely. A narrow confirm gate covers a few command tokens that can touch files, the project, or the system (for example `doc -s`/`doc -n`, `del`/`delete`, `win -c`/`-cd`/`-ct`, `system.`, `run.section`/`run -*`, `dll`, `dde`, `getfilename`, `getsavename`, `label -r`): a script that uses one is not run, and the result names the token; call again with `confirm=True` to run it. Tokens inside string literals or comments do not trigger the gate. Prefer the typed tools for saving, loading, importing, and exporting — they apply the backups and the write sandbox, which `run_labtalk` does not.
+The `run_labtalk` tool is available by default for styling, analysis, graph tweaks, and other advanced Origin operations. Most commands, including save, open, and `expGraph`, run freely. A narrow confirm gate covers a few command tokens that can touch files, the project, or the system (for example `doc -s`/`doc -n`, `del`/`delete`, `win -c`/`-cd`/`-ct`, `system.`, `run.section`/`run -*`, `dll`, `dde`, `getfilename`, `getsavename`, `label -r`, `python.`, `pip`, or a statement that starts with text substitution such as `%(cmd$)`): a script that uses one is not run, and the result names the token; call again with `confirm=True` to run it. Tokens inside string literals or comments do not trigger the gate. Prefer the typed tools for saving, loading, importing, and exporting — they apply the backups and the write sandbox, which `run_labtalk` does not.
 
 This is an accident-prevention guard, not a security sandbox for untrusted code.
 
@@ -524,7 +524,7 @@ used to be many single-purpose ones.
 | Tool | Description |
 |------|-------------|
 | `new_project` | Create new empty Origin project (unsaved changes are discarded) |
-| `save_project` | Save to a given .opju path, or without a path over the project's own file; the first overwrite in a session keeps the previous file as `<file>.bak`; refuses to save an empty project over a real one |
+| `save_project` | Save to a given .opju path, or without a path over the project's own file; the first overwrite in a session keeps the previous file as `<file>.bak`, and the oldest backup stays as `<file>.first.bak`; refuses to save an empty project over a real one |
 | `load_project` | Open existing .opj/.opju file (backs it up to `<file>.bak` first, unless the file is outside `ORIGIN_PRO_MCP_ALLOWED_ROOTS`; warns if another Origin or program holds the same file) |
 | `close_origin` | Close this session's own Origin window (optional save; refuses a user-owned window without `confirm=True`) |
 | `export_all_graphs` | Export every graph in the project to image files |

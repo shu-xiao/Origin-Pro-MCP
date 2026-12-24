@@ -37,7 +37,8 @@ def run_labtalk(script: str, confirm: bool = False, capture: list[str] | None = 
     Commands that can touch files, the project, or the system (e.g. `doc -s`/
     `doc -n`, `del`/`delete`, `win -c`/`-cd`/`-ct`, `system.`/`system(`,
     `run.section`/`run -*`, `dll`, `dde`, `getfilename`, `getsavename`,
-    `label -r`) need `confirm=True`; without it the script is NOT executed and
+    `label -r`, `python.`, `pip`, or a statement that starts with `%A`/`%(...)`/
+    `$(...)`) need `confirm=True`; without it the script is NOT executed and
     the message names the command. Text in strings and comments never counts.
 
     Reading values: `type`/`print` output cannot be read back. Assign the value

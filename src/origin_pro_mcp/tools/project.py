@@ -1,3 +1,4 @@
+import filecmp
 import os
 import shutil
 import sys
@@ -93,14 +94,22 @@ def _backup_existing(path: str):
     first load/save keeps the file as it was before this session touched it.
     Later saves in the same session keep that backup instead of overwriting it
     with an already-edited copy (which used to destroy the only original when a
-    load was followed by two saves)."""
+    load was followed by two saves).
+
+    The next session replaces ``.bak``. Before that happens for the first time,
+    the older copy is kept as ``<path>.first.bak``, which is never overwritten:
+    otherwise a file edited over several days would lose its original."""
     bak = path + ".bak"
+    first = path + ".first.bak"
     key = os.path.normcase(os.path.abspath(path))
     done = _backed_up_this_session()
     if key in done and os.path.isfile(bak):
         return bak
     try:
         if os.path.isfile(path) and os.path.getsize(path) > 0:
+            if (os.path.isfile(bak) and not os.path.exists(first)
+                    and not filecmp.cmp(path, bak, shallow=False)):
+                os.replace(bak, first)
             shutil.copy2(path, bak)
             done.add(key)
             return bak
@@ -221,6 +230,7 @@ def save_project(file_path: str = "") -> str:
     fails if the project has never been saved. The first time a session
     overwrites an existing file, the file as it was is copied to
     ``<file>.bak``; later saves in the same session keep that backup.
+    The oldest backup of all is kept as ``<file>.first.bak``.
     Refuses to save an empty project (no workbooks, graphs, or matrices) over
     a real one, and refuses paths outside ORIGIN_PRO_MCP_ALLOWED_ROOTS when
     that variable is set. If the file is locked, the error names the program

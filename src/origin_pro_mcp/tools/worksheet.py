@@ -7,6 +7,7 @@ import re
 
 from ..app import mcp
 from ..origin_connection import (
+    activate_sheet,
     activate_window,
     execute_labtalk,
     get_origin,
@@ -57,7 +58,11 @@ def create_worksheet(book_name: str, sheet_name: str = "Sheet1") -> str:
     safe_book_name = labtalk_name(book_name, "book_name")
     safe_sheet_name = labtalk_name(sheet_name, "sheet_name")
 
-    if safe_book_name in workbook_names():
+    # Origin window names are case-insensitive: use the name as Origin has it.
+    existing = next((n for n in workbook_names()
+                     if n.casefold() == safe_book_name.casefold()), None)
+    if existing is not None:
+        safe_book_name = existing
         existing_page = _find_workbook_page(o, safe_book_name)
         if safe_sheet_name in _sheet_names(o, safe_book_name, existing_page):
             msg = (
@@ -177,17 +182,16 @@ def set_worksheet_data(
         def _cells(pairs):
             return ", ".join(f"col {c + 1} row {r + 1}" for c, r in pairs)
 
-        activate_window(safe_book_name, "book_name")
-        if not execute_labtalk(
-            f'page.active$ = {labtalk_string(safe_sheet_name, "sheet_name")};'
-        ):
+        try:
+            activate_sheet(safe_book_name, safe_sheet_name)
+        except ValueError as exc:
             msg = (
                 f"Could not activate sheet '{safe_sheet_name}' of "
                 f"'{safe_book_name}' to write missing values. The bulk write left "
                 f"a numeric 0.0 placeholder in these cells that should be blank: "
                 f"{_cells(missing_cells)}. Treat that data as wrong."
             )
-            raise ValueError(msg)
+            raise ValueError(msg) from exc
         failed = []
         for col_idx, row_idx in missing_cells:
             if not execute_labtalk(f"col({col_idx + 1})[{row_idx + 1}]=0/0;"):
@@ -203,8 +207,7 @@ def set_worksheet_data(
 
     if column_names:
         names = [n.strip() for n in column_names.split(",")]
-        activate_window(safe_book_name, "book_name")
-        execute_labtalk(f'page.active$ = {labtalk_string(safe_sheet_name, "sheet_name")};')
+        activate_sheet(safe_book_name, safe_sheet_name)
         for i, name in enumerate(names):
             execute_labtalk(f"wks.col{i+1}.lname$ = {labtalk_text(name, 'column_names')};")
 
@@ -539,7 +542,7 @@ def _find_workbook_page(o, book_name: str):
     for i in range(count):
         try:
             page = pages.Item(i)
-            if page.Name == book_name:
+            if str(page.Name).casefold() == book_name.casefold():
                 return page
         except Exception:
             continue
@@ -730,6 +733,23 @@ _DESIGNATIONS = {
 }
 
 
+# Most columns one call may add: more is almost surely a mistyped number, and
+# adding them one by one would block Origin until the call times out.
+_MAX_NEW_COLUMNS = 1000
+
+
+def _append_columns(book: str, sheet: str, count: int) -> None:
+    """Add ``count`` empty columns to the ACTIVE sheet, or raise."""
+    if count > _MAX_NEW_COLUMNS:
+        msg = (f"This would add {count} columns to [{book}]{sheet}; one call may "
+               f"add at most {_MAX_NEW_COLUMNS}. Check the column number.")
+        raise ValueError(msg)
+    for _ in range(count):
+        if not execute_labtalk("wks.addCol();"):
+            msg = f"Origin could not add a column to [{book}]{sheet}."
+            raise ValueError(msg)
+
+
 def _set_column_formula_impl(book_name: str, sheet_name: str, col: int, formula: str) -> str:
     """Fill a worksheet column from a formula of other columns.
 
@@ -747,11 +767,11 @@ def _set_column_formula_impl(book_name: str, sheet_name: str, col: int, formula:
     safe_col = positive_column(col, "col")
     safe_formula = labtalk_formula(formula, "formula")
     require_worksheet(safe_book, safe_sheet)
-    activate_window(safe_book, "book_name")
-    execute_labtalk(f'page.active$ = {labtalk_string(safe_sheet, "sheet_name")};')
+    activate_sheet(safe_book, safe_sheet)
     # Grow the sheet if the target column does not exist yet.
-    while get_origin().LTVar("wks.ncols") < safe_col:
-        execute_labtalk("wks.addCol();")
+    missing = safe_col - int(get_origin().LTVar("wks.ncols"))
+    if missing > 0:
+        _append_columns(safe_book, safe_sheet, missing)
     if not execute_labtalk(f"col({safe_col}) = {safe_formula};"):
         msg = f"Origin could not evaluate formula '{safe_formula}' into column {safe_col}."
         raise ValueError(msg)
@@ -775,8 +795,7 @@ def sort_worksheet(book_name: str, sheet_name: str, col: int, descending: bool =
     safe_sheet = labtalk_sheet_name(sheet_name, "sheet_name")
     safe_col = positive_column(col, "col")
     require_worksheet(safe_book, safe_sheet)
-    activate_window(safe_book, "book_name")
-    execute_labtalk(f'page.active$ = {labtalk_string(safe_sheet, "sheet_name")};')
+    activate_sheet(safe_book, safe_sheet)
     order = 1 if descending else 0
     if not execute_labtalk(f"wsort bycol:={safe_col} descending:={order};"):
         msg = f"Origin could not sort [{safe_book}]{safe_sheet} by column {safe_col}."
@@ -800,12 +819,8 @@ def _add_columns_impl(book_name: str, sheet_name: str, count: int = 1) -> str:
     safe_sheet = labtalk_sheet_name(sheet_name, "sheet_name")
     safe_count = positive_int(count, "count")
     require_worksheet(safe_book, safe_sheet)
-    activate_window(safe_book, "book_name")
-    execute_labtalk(f'page.active$ = {labtalk_string(safe_sheet, "sheet_name")};')
-    for _ in range(safe_count):
-        if not execute_labtalk("wks.addCol();"):
-            msg = f"Origin could not add a column to [{safe_book}]{safe_sheet}."
-            raise ValueError(msg)
+    activate_sheet(safe_book, safe_sheet)
+    _append_columns(safe_book, safe_sheet, safe_count)
     return f"Added {safe_count} column(s) to [{safe_book}]{safe_sheet}"
 
 
@@ -826,8 +841,7 @@ def _delete_columns_impl(book_name: str, sheet_name: str, col: int, count: int =
     safe_col = positive_column(col, "col")
     safe_count = positive_int(count, "count")
     require_worksheet(safe_book, safe_sheet)
-    activate_window(safe_book, "book_name")
-    execute_labtalk(f'page.active$ = {labtalk_string(safe_sheet, "sheet_name")};')
+    activate_sheet(safe_book, safe_sheet)
     o = get_origin()
     deleted = 0
     for _ in range(safe_count):
@@ -866,8 +880,7 @@ def _set_column_properties_impl(
     safe_sheet = labtalk_sheet_name(sheet_name, "sheet_name")
     safe_col = positive_column(col, "col")
     require_worksheet(safe_book, safe_sheet)
-    activate_window(safe_book, "book_name")
-    execute_labtalk(f'page.active$ = {labtalk_string(safe_sheet, "sheet_name")};')
+    activate_sheet(safe_book, safe_sheet)
     changed = []
     ref = f"[{safe_book}]{safe_sheet}"
     if long_name:

@@ -6,6 +6,7 @@ import uuid
 
 from ..app import mcp
 from ..origin_connection import (
+    activate_sheet,
     activate_window,
     execute_labtalk,
     get_lt_str,
@@ -79,8 +80,7 @@ def _designate_error_column(book: str, sheet: str, col: int) -> None:
     """Mark a column as Y Error so styling tools can recognize error-bar
     plots later. Must use the active-sheet `wks` form — the sheet-qualified
     `[Book]Sheet!col(n).type = ...` is silently ignored on Origin 2020."""
-    execute_labtalk(f"win -a {book};")
-    execute_labtalk(f'page.active$ = "{sheet}";')
+    activate_sheet(book, sheet)
     execute_labtalk(f"wks.col{col}.type = 3;")
 
 
@@ -212,8 +212,8 @@ def create_graph(
     if safe_plot_type in _Y_ONLY_TYPES:
         # Box/histogram need the source column designated as Y and the
         # sheet active, or Origin draws an empty layer.
-        activate_window(safe_book, "data_book")
-        execute_labtalk(f'page.active$ = "{safe_sheet}"; wks.col{safe_y_col}.type = 1;')
+        activate_sheet(safe_book, safe_sheet)
+        execute_labtalk(f"wks.col{safe_y_col}.type = 1;")
         data_ref = f"[{safe_book}]{safe_sheet}!col({safe_y_col})"
     else:
         data_ref = f"[{safe_book}]{safe_sheet}!({safe_x_col},{safe_y_col})"
@@ -473,10 +473,11 @@ def set_error_bars(
     settle_new_plots(safe_graph, expected_min_plots=len(infos_before) + 1)
     # 3. Designate the error column as Y/X Error, 4. reassign it as error bars of
     #    the Y plot, 5. rebuild the legend WITHOUT the error-column entry.
-    execute_labtalk(
-        f'win -a {safe_book}; page.active$ = "{safe_sheet}"; '
-        f"wks.col{safe_err}.type = {desig};"
-    )
+    try:
+        activate_sheet(safe_book, safe_sheet)
+        execute_labtalk(f"wks.col{safe_err}.type = {desig};")
+    except ValueError:  # step 6 reports it and removes the stray curve
+        pass
     execute_labtalk(
         f"win -a {safe_graph}; "
         f"range __mcp_yr = {ref}!col({safe_y}); "
@@ -491,12 +492,12 @@ def set_error_bars(
     #    error column's designation sticking; for Y the error plot also drops out
     #    of the data-plot count (get_plot_info recognizes Y-error columns), so a
     #    surviving extra DATA curve means the reassignment failed.
-    o = get_origin()
-    o.Execute(
-        f'win -a {safe_book}; page.active$ = "{safe_sheet}"; '
-        f"__mcp_ct = wks.col{safe_err}.type;"
-    )
-    col_type = int(round(o.LTVar("__mcp_ct")))
+    try:
+        activate_sheet(safe_book, safe_sheet)
+        execute_labtalk(f"__mcp_ct = wks.col{safe_err}.type;")
+        col_type = int(round(get_origin().LTVar("__mcp_ct")))
+    except ValueError:
+        col_type = -1  # unknown
     infos_after = get_plot_info(safe_graph)
     data_after = sum(1 for p in infos_after if not p["is_error"])
     attached = col_type == desig

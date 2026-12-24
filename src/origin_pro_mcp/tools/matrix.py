@@ -3,6 +3,7 @@ import math
 
 from ..app import mcp
 from ..origin_connection import (
+    activate_sheet,
     execute_labtalk,
     get_lt_str,
     get_origin,
@@ -244,7 +245,8 @@ def worksheet_to_matrix(
     require_worksheet(safe_book, safe_sheet)
 
     # xyz2mat needs the Z column designated as Z (type 6) on the active sheet.
-    execute_labtalk(f'win -a {safe_book}; page.active$ = "{safe_sheet}"; wks.col{safe_z}.type = 6;')
+    activate_sheet(safe_book, safe_sheet)
+    execute_labtalk(f"wks.col{safe_z}.type = 6;")
 
     requested_name = labtalk_name(matrix_book, "matrix_book") if matrix_book else None
     name = _create_matrix_book(requested_name or "Matrix")
