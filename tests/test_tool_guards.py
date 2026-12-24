@@ -250,8 +250,8 @@ def test_get_plot_info_classifies_error_plots(fake_origin):
 
     infos = get_plot_info("Graph1")
     assert infos == [
-        {"name": "Book1_B", "is_error": False},
-        {"name": "Book1_C", "is_error": True},
+        {"name": "Book1_B", "is_error": False, "sheet": ""},
+        {"name": "Book1_C", "is_error": True, "sheet": ""},
     ]
 
 

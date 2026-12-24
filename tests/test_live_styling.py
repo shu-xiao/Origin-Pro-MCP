@@ -107,6 +107,35 @@ def test_set_error_bars_attaches_in_place_live(live_origin):
     assert any(p["is_error"] for p in after), after  # error plot present
 
 
+def _inked_pixels(path) -> int:
+    from PIL import Image
+
+    grey = Image.open(path).convert("L")
+    return sum(grey.histogram()[:200])
+
+
+@pytest.mark.parametrize("later_sheet", [False, True])
+def test_set_error_bars_draws_them_live(live_origin, tmp_path, later_sheet):
+    """Origin 2018 can accept the command and draw nothing, so compare the
+    exported pictures. A plot of a later sheet is named ``Book_B@2``."""
+    from origin_pro_mcp.tools.graph import create_graph, export_graph, set_error_bars
+    from origin_pro_mcp.tools.worksheet import create_worksheet, set_worksheet_data
+
+    made = json.loads(create_worksheet("EBPIX"))
+    book, sheet = made["name"], made["sheet"]
+    if later_sheet:
+        sheet = "Later"
+        assert live_origin.Execute(f"win -a {book}; newsheet name:={sheet} cols:=3;")
+    set_worksheet_data(book, sheet, json.dumps(
+        [[1, 2, 3, 4, 5], [1, 4, 9, 16, 25], [3, 3, 3, 3, 3]]))
+    g = _name(create_graph("EBPixG", book, sheet, 1, 2, plot_type="scatter"))
+    before, after = tmp_path / "before.png", tmp_path / "after.png"
+    export_graph(g, str(before))
+    set_error_bars(g, book, sheet, y_col=2, err_col=3)
+    export_graph(g, str(after))
+    assert _inked_pixels(after) > _inked_pixels(before) * 1.02
+
+
 def _build_multiseries_with_error(book="PUB", n_series=2):
     """A worksheet with n_series (X, Y, Yerr) triples, each plotted as its own
     line+symbol series with y-error bars — the reporter's issue #7 repro

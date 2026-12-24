@@ -192,10 +192,28 @@ def _sheet_columns(o, target: str):
     return by_name, x_cols
 
 
-def _find_source_column(o, book: str, short: str):
+def _plot_sheet(graph_name: str, number: int) -> str:
+    """Sheet of the data behind plot ``number`` of the first layer, or ''.
+
+    The plot's name does not say: ``Book1_B@2`` ends in an internal number, not
+    the sheet's position, and a first sheet that was moved keeps names without
+    one."""
+    def read():
+        set_lt_str("_opm_ps$", "")
+        if not execute_labtalk(f"range -w _opm_pr = [{graph_name}]1!{number}; "
+                               "_opm_ps$ = _opm_pr.getlayer()$;"):
+            return ""
+        match = re.fullmatch(r"\[[^\]]+\](.+)!", str(get_lt_str("_opm_ps$") or ""))
+        return match.group(1).strip('"') if match else ""
+
+    return _read_once(("plot sheet", graph_name, number), read)
+
+
+def _find_source_column(o, book: str, short: str, sheet: str = ""):
     """Locate a plot's source column ``<book>_<short>`` WITHOUT the deep
     all-pages + page.Layers COM traversal that can crash Origin on heavy
-    projects. Uses the crash-safe shared ``sheet_names`` (LabTalk) + direct
+    projects. With ``sheet`` (see ``_plot_sheet``) only that sheet is searched,
+    else the first one that has the column. Uses the crash-safe shared ``sheet_names`` (LabTalk) + direct
     ``FindWorksheet``, isolating each column read.
 
     ``x_index`` is the X column the plot uses: the nearest one to the LEFT of
@@ -203,8 +221,11 @@ def _find_source_column(o, book: str, short: str):
 
     Returns (sheet_name, y_index, x_index, col_object) or None.
     """
-    names = _read_once(
-        ("sheets", book), lambda: sheet_names(book) or _com_book_sheet_names(o, book))
+    if sheet:
+        names, short = [sheet], short.split("@")[0]
+    else:
+        names = _read_once(
+            ("sheets", book), lambda: sheet_names(book) or _com_book_sheet_names(o, book))
     for sheet in names:
         target = f"[{book}]{sheet}"
         columns = _read_once(("columns", target), lambda: _sheet_columns(o, target))
@@ -218,7 +239,7 @@ def _find_source_column(o, book: str, short: str):
     return None
 
 
-def find_plot_column(plot_name: str):
+def find_plot_column(plot_name: str, sheet: str = ""):
     """COM Column object backing a plot named '<book>_<col short name>'.
 
     Returns None when the plot name doesn't follow that pattern or no
@@ -228,7 +249,7 @@ def find_plot_column(plot_name: str):
     if len(parts) != 2:
         return None
     book, short_name = parts
-    found = _find_source_column(get_origin(), book, short_name)
+    found = _find_source_column(get_origin(), book, short_name, sheet)
     return found[3] if found is not None else None
 
 
@@ -271,18 +292,33 @@ def settle_new_plots(graph_name: str, expected_min_plots: int, timeout_s: float 
 
 @read_sources_once()
 def get_plot_info(graph_name: str) -> list:
-    """[{"name", "is_error"}] for each plot in Layer1, in plot order.
+    """[{"name", "is_error", "sheet"}] for each plot in Layer1, in plot order.
 
     Error-bar plots appear in DataPlots like normal plots; they are
     recognized by their source column's Y-Error designation (set by
     create_graph/add_plot_to_graph when y_error_col is used).
     """
     infos = []
-    for pname in get_plot_names(graph_name):
-        col = find_plot_column(pname)
+    for number, pname in enumerate(get_plot_names(graph_name), 1):
+        sheet = _plot_sheet(graph_name, number)
+        col = find_plot_column(pname, sheet)
         is_error = col is not None and col.Type == _COM_COLTYPE_Y_ERROR
-        infos.append({"name": pname, "is_error": is_error})
+        infos.append({"name": pname, "is_error": is_error, "sheet": sheet})
     return infos
+
+
+@read_sources_once()
+def find_plot_name(graph_name: str, book: str, sheet: str, col: int) -> str:
+    """Name of the last plot in Layer1 that shows this column, or ''."""
+    name = ""
+    for info in get_plot_info(graph_name):
+        plot_book, _, short = info["name"].rpartition("_")
+        if plot_book.casefold() != book.casefold():
+            continue
+        found = _find_source_column(get_origin(), plot_book, short, info.get("sheet", ""))
+        if found and found[0].casefold() == sheet.casefold() and found[1] == col - 1:
+            name = info["name"]
+    return name
 
 
 def require_data_plots(graph_name: str) -> tuple[list, list]:
@@ -431,6 +467,7 @@ def rebuild_legend(
     time.sleep(0.3)
     infos = get_plot_info(safe_graph_name)
     names = [p["name"] for p in infos]
+    sheets = {p["name"]: p.get("sheet", "") for p in infos}
     numbers = [number for number, _text in _legend_lines(safe_graph_name)] or [
         str(n) for n, p in enumerate(infos, 1) if not p["is_error"]]
     numbers += [key[1:] for key in kept
@@ -446,7 +483,7 @@ def rebuild_legend(
             text = kept[_OTHER_LAYER + number]
         else:
             text = f"%({number})"
-            col = find_plot_column(name) if name else None
+            col = find_plot_column(name, sheets.get(name, "")) if name else None
             # Older versions wrote the markup into the Long Name itself.
             if bold and not (col is not None and str(col.LongName).startswith("\\b(")):
                 text = f"\\b({text})"
@@ -562,7 +599,7 @@ def _collect_xy(graph_name: str):
         if len(parts) != 2:
             continue
         book, short = parts
-        found = _find_source_column(o, book, short)
+        found = _find_source_column(o, book, short, info.get("sheet", ""))
         if found is None:
             continue
         sheet_name, y_idx, x_idx, _col = found
@@ -610,7 +647,8 @@ def _error_bars(graph_name: str) -> list:
     bars, y_source = [], None
     for info in get_plot_info(graph_name):
         book, _, short = info["name"].rpartition("_")
-        found = _find_source_column(o, book, short) if book else None
+        found = (_find_source_column(o, book, short, info.get("sheet", ""))
+                 if book else None)
         source = (f"[{book}]{found[0]}", found[1], found[2]) if found else None
         if not info["is_error"]:
             y_source = source

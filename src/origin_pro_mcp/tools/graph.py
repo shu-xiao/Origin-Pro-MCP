@@ -28,6 +28,7 @@ from ..labtalk_safe import (
 )
 from .style_helpers import (
     acquire_graph_layer,
+    find_plot_name,
     get_plot_info,
     graph_layer_execute,
     keep_legend_in_frame,
@@ -456,6 +457,11 @@ def set_error_bars(
 
     infos_before = get_plot_info(safe_graph)
     data_before = sum(1 for p in infos_before if not p["is_error"])
+    y_plot = find_plot_name(safe_graph, safe_book, safe_sheet, safe_y)
+    if not y_plot:
+        msg = (f"Column {safe_y} of {ref} is not plotted on {safe_graph}, so it "
+               "cannot get error bars. Nothing was changed.")
+        raise ValueError(msg)
     legend_texts = read_legend_texts(safe_graph)
 
     # 1. Plot the error column into the layer (so it is a "plotted dataset").
@@ -478,12 +484,11 @@ def set_error_bars(
         execute_labtalk(f"wks.col{safe_err}.type = {desig};")
     except ValueError:  # step 6 reports it and removes the stray curve
         pass
-    execute_labtalk(
-        f"win -a {safe_graph}; "
-        f"range __mcp_yr = {ref}!col({safe_y}); "
-        f"range __mcp_er = {ref}!col({safe_err}); "
-        f"set __mcp_er {flag} __mcp_yr;"
-    )
+    # By plot name: with range variables Origin 2018 accepts the command but
+    # draws no bars.
+    err_plot = find_plot_name(safe_graph, safe_book, safe_sheet, safe_err)
+    set_ok = bool(err_plot) and bool(execute_labtalk(
+        f"win -a {safe_graph}; set {err_plot} {flag} {y_plot};"))
     rebuild_legend(safe_graph, legend_texts)
     if legend_texts:
         keep_legend_in_frame(safe_graph)
@@ -500,7 +505,7 @@ def set_error_bars(
         col_type = -1  # unknown
     infos_after = get_plot_info(safe_graph)
     data_after = sum(1 for p in infos_after if not p["is_error"])
-    attached = col_type == desig
+    attached = set_ok and col_type == desig
     if safe_dir == "y":
         attached = (
             attached
